@@ -2,9 +2,71 @@ import { defineCheck } from 'orca/testing';
 
 export default defineCheck({
   fresh: {},
+  catalog: {
+    requests: {
+      'swarm.snapshot': () => ({
+        language: 'en',
+        installs: {
+          auto: true,
+          skill: { status: 'installed', path: '/tmp/skill' },
+          cli: { status: 'installed', path: '/tmp/cli' },
+          repo: { status: 'missing', path: '/tmp/repo-skill' },
+        },
+        online: true,
+        mode: 'embedded',
+        updated: Date.now(),
+        agents: [],
+        workspace: {
+          path: '/tmp/checkout',
+          displayName: 'Checkout',
+          isGitRepo: true,
+          branch: 'main',
+          sha: '8a8a8a8319',
+          dirty: false,
+          isSwarmWorkspace: true,
+          hasSwarmDir: true,
+          swarmDir: '/tmp/checkout/multi-repo-swarm',
+          staticSource: 'repos.json',
+          dynamicSource: null,
+          gitChanges: [],
+          ignoredPaths: [],
+          errors: [],
+          declarations: Array.from({ length: 76 }, (_, i) => ({
+            name: ['web-client', 'backend-api', 'shared-schema'][i] || 'component-' + i,
+            path: '',
+            sourceRepo: 'example/' + (['web-client', 'backend-api', 'shared-schema'][i] || 'component-' + i),
+            baseBranch: 'main',
+            access: i === 2 ? ('read-only' as const) : ('write' as const),
+          })),
+          configSummary: {
+            name: 'Checkout',
+            file: 'config.json',
+            reposFrom: null,
+            observers: ['cluster'],
+            aliases: 2,
+            docs: true,
+            skillsDirs: 2,
+            maps: [],
+          },
+          level: 'main',
+          reposDir: '/tmp/checkout/repos',
+          swarmableCount: 0,
+          mountedCount: 0,
+          repos: [],
+        },
+      }),
+    },
+  },
   populated: {
     requests: {
       'swarm.snapshot': () => ({
+        language: 'zh' as const,
+        installs: {
+          auto: true,
+          skill: { status: 'installed', path: '/tmp/skill' },
+          cli: { status: 'installed', path: '/tmp/cli' },
+          repo: { status: 'missing', path: '/tmp/repo-skill' },
+        },
         online: true,
         mode: 'embedded',
         updated: Date.now(),

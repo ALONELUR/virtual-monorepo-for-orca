@@ -167,3 +167,25 @@ test('example context and observer work from a Git checkout without a global reg
   assert.equal(cli('plan', '--hold', '--target', 'staging_a').resources[0], 'cloud/staging/staging-a');
   assert.ok(!fs.existsSync(path.join(root, 'runtime')));
 });
+
+test('context uses the first configured source per skill name and keeps unique skills', (t) => {
+  const { root, dir, cli } = fixture(t);
+  init(root);
+  cli('init');
+  for (const skill of ['local/search', 'shared/search', 'shared/inspect']) {
+    const folder = path.join(root, skill);
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, 'SKILL.md'), '# Example');
+  }
+  fs.writeFileSync(
+    path.join(dir, 'config.json'),
+    JSON.stringify({ sources: { skillsDirs: ['../local', '../shared'] } })
+  );
+  const result = cli('context', 'overview');
+  assert.deepEqual(
+    result.skills.map((s) => s.name),
+    ['search', 'inspect']
+  );
+  assert.equal(result.skills[0].path, path.join(root, 'local/search/SKILL.md'));
+  assert.deepEqual(cli('context', 'skills').skills, result.skills);
+});

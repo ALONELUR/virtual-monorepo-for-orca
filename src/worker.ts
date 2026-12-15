@@ -1,9 +1,12 @@
+import { userInstall, repoSkill, installSkill } from '../lib/install.mjs';
+import { changeMount } from '../lib/mounts.mjs';
 import { get, type ClientRequest } from 'node:http';
 import type { OrcaWorkerApi } from 'orca/worker';
 import { createDaemon } from '../lib/server.mjs';
 import { resolveHome, resolveSocket } from '../lib/context.mjs';
 import { editWorkspace, workspaceState, inspectWorkspace, type WorkspaceInspection } from '../lib/workspace.mjs';
-import type { Snapshot, View, RepoEdit } from './protocol';
+import { translator, statusText } from './i18n';
+import type { Snapshot, View, Language } from './protocol';
 
 type DaemonHandle = {
   homeDir: string;
@@ -46,9 +49,10 @@ export default function activate(orca: OrcaWorkerApi) {
   let stream: ClientRequest | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
-  let last: View = { online: false, mode: 'offline', updated: 0, agents: [], workspace: null };
+  let last: View = { language: 'en', online: false, mode: 'offline', updated: 0, agents: [], workspace: null };
   let loading: Promise<View> | undefined;
   let dirty = false;
+  let ensureLinks = true;
   let current: WorkspaceInspection | null = null;
 
   async function resolveFocusedWorkspacePath(): Promise<{ path: string; displayName?: string } | null> {
@@ -64,15 +68,10 @@ export default function activate(orca: OrcaWorkerApi) {
   function updateStatusBar(view: View) {
     if (!orca.host.has('statusBar.update')) return;
     const held = view.snapshot?.leases.length || 0;
-    const queued = view.snapshot?.jobs.filter((j) => j.state === 'queued').length || 0;
-    const swarmRepos = view.workspace?.isSwarmWorkspace ? view.workspace.swarmableCount : null;
-    let text = !view.online ? 'Swarm: offline' : 'Swarm: idle';
-    if (view.online) {
-      if (held || queued) text = `Swarm: ${held} held${queued ? ` · ${queued} queued` : ''}`;
-      else if (swarmRepos !== null) text = `Swarm: ${swarmRepos} repo${swarmRepos === 1 ? '' : 's'}`;
-    }
+    const text = statusText(view);
+    const tooltip = translator(view.language)('Shared lanes and workspace repositories');
     const tone = !view.online ? 'warning' : held ? 'accent' : 'neutral';
-    void orca.host.call('statusBar.update', { id: 'swarm-status', text, tone }).catch(() => {});
+    void orca.host.call('statusBar.update', { id: 'swarm-status', text, tone, tooltip }).catch(() => {});
   }
 
   function schedule(delay: number) {
@@ -111,16 +110,11 @@ export default function activate(orca: OrcaWorkerApi) {
     stream.setTimeout(35000, () => stream?.destroy());
   }
 
-  async function ensureEmbedded() {
+  async function ensureEmbedded(settings: Record<string, unknown>) {
     if (daemon || stopped) return;
     if (bootPromise) return bootPromise;
     bootPromise = (async () => {
       if (process.env.MULTI_REPO_SWARM_CLIENT_ONLY === '1') return;
-      let settings: Record<string, unknown> = {};
-      try {
-        const res = await orca.settings.get();
-        if (res && typeof res === 'object') settings = res as Record<string, unknown>;
-      } catch {}
       try {
         daemon = await createDaemon({
           homeDir,
@@ -140,7 +134,14 @@ export default function activate(orca: OrcaWorkerApi) {
   }
 
   async function load(): Promise<View> {
-    await ensureEmbedded();
+    const settings: Record<string, unknown> = await orca.settings
+      .get()
+      .catch(() => ({ language: last.language, autoInstallSkill: false }));
+    const language: Language = settings.language === 'zh' ? 'zh' : 'en';
+    const auto = settings.autoInstallSkill !== false;
+    const links = userInstall({ write: ensureLinks && auto && !stopped });
+    ensureLinks = false;
+    await ensureEmbedded(settings);
     const [nativeAgents, focused] = await Promise.all([
       orca.host.call('agents.list').catch(() => null),
       resolveFocusedWorkspacePath(),
@@ -153,8 +154,11 @@ export default function activate(orca: OrcaWorkerApi) {
       : null;
 
     const workspace = workspaceState(current);
+    const installs = { ...links, auto, ...(workspace?.isGitRepo && { repo: await repoSkill(workspace.path) }) };
     if (daemon) {
       last = {
+        language,
+        installs,
         online: true,
         mode: 'embedded',
         agents,
@@ -168,10 +172,19 @@ export default function activate(orca: OrcaWorkerApi) {
 
     try {
       const data = await fetchSnapshot(socketPath);
-      last = { online: true, mode: 'client', agents, workspace, snapshot: data, updated: Date.now() };
+      last = {
+        language,
+        installs,
+        online: true,
+        mode: 'client',
+        agents,
+        workspace,
+        snapshot: data,
+        updated: Date.now(),
+      };
       subscribe(data.seq);
     } catch {
-      last = { ...last, online: false, mode: 'offline', agents, workspace };
+      last = { ...last, language, installs, online: false, mode: 'offline', agents, workspace };
       schedule(3000);
     }
     updateStatusBar(last);
@@ -194,20 +207,32 @@ export default function activate(orca: OrcaWorkerApi) {
   }
 
   orca.panels.handle('swarm.snapshot', refresh);
-  async function mutate(root: string, change: RepoEdit | { action: 'init' }) {
+  async function mutate(root: string, apply: (dir: string) => Promise<unknown>) {
     if (!root) throw new Error('Refresh the workspace before editing.');
     const focused = await resolveFocusedWorkspacePath();
     if (!focused) throw new Error('Focus a local Git workspace first.');
-    await editWorkspace(focused.path, change, root);
+    await apply(focused.path);
     // A snapshot started before the write may still contain the old Git state.
     if (loading) await loading;
     const view = await refresh();
     if (!stopped) orca.panels.post('swarm.changed', view);
     return view;
   }
-  orca.panels.handle('swarm.workspace.init', ({ root }) => mutate(root, { action: 'init' }));
-  orca.panels.handle('swarm.repo.edit', ({ root, change }) => mutate(root, change));
+  orca.panels.handle('swarm.workspace.init', ({ root }) =>
+    mutate(root, (dir) => editWorkspace(dir, { action: 'init' }, root))
+  );
+  orca.panels.handle('swarm.repo.edit', ({ root, change }) =>
+    mutate(root, (dir) => editWorkspace(dir, change, root))
+  );
+  orca.panels.handle('swarm.skill.install', ({ root }) => mutate(root, (dir) => installSkill(dir, root)));
+  orca.panels.handle('swarm.mount', ({ root, change: { action, name, access } }) =>
+    mutate(root, (dir) => changeMount(dir, { action, name, access }, root))
+  );
 
+  const settingsSub = orca.settings.onDidChange(({ key }) => {
+    if (key === 'autoInstallSkill') ensureLinks = true;
+    if (key === 'language' || key === 'autoInstallSkill') schedule(0);
+  });
   const agentSub = orca.events.on('agent.status.changed', () => schedule(150));
   const wsSub = orca.events.on('workspace.changed', () => schedule(150));
 
@@ -215,6 +240,7 @@ export default function activate(orca: OrcaWorkerApi) {
 
   dispose = () => {
     stopped = true;
+    settingsSub.dispose();
     agentSub.dispose();
     wsSub.dispose();
     clearTimeout(timer);

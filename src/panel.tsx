@@ -10,56 +10,90 @@ import {
   read,
   Row,
   set,
+  settings,
   Stack,
   Text,
   type PanelContext,
 } from 'orca';
-import type { View, RepoEdit, Access, Declaration, WorkspaceState } from './protocol';
+import type {
+  View,
+  RepoEdit,
+  MountChange,
+  Installation,
+  Access,
+  Declaration,
+  WorkspaceState,
+  RepoEntry,
+  Language,
+} from './protocol';
+import { diagnostic, isMain, label, translator, type Translate } from './i18n';
 
 const state = atom<View | null>(null);
 const actionError = atom<string | null>(null);
 const busy = atom(false);
 type Draft = Declaration & { root: string; previousName?: string };
 const draft = atom<Draft | null>(null);
-const showFallback = atom(false);
+const tabs = ['Workspace', 'Swarm', 'Lanes', 'Timeline'] as const;
+const selected = atom<(typeof tabs)[number]>('Workspace');
+const section = atom<'mounted' | 'other' | 'fallback'>('mounted');
+const search = atom('');
+const page = atom(0);
+const pageSize = 8;
+
+function filter(value: string) {
+  set(search, value);
+  set(page, 0);
+}
+
+function switchSection(next: 'mounted' | 'other' | 'fallback') {
+  set(section, next);
+  set(draft, null);
+  set(actionError, null);
+  filter('');
+}
+
 function accept(view: View) {
-  if (read(state)?.workspace?.path !== view.workspace?.path) {
-    set(draft, null);
-    set(actionError, null);
-    set(showFallback, false);
-  }
+  const prior = read(state)?.workspace;
+  const ws = view.workspace;
+  if (prior?.path !== ws?.path || prior?.branch !== ws?.branch || prior?.dynamicSource !== ws?.dynamicSource)
+    switchSection('mounted');
   set(state, view);
 }
-const tabs = ['Workspace', 'Swarm', 'Lanes', 'Timeline'] as const;
-type Tab = (typeof tabs)[number];
-const selected = atom<Tab>('Workspace');
-
-const short = (id?: string | null) => id?.slice(0, 8) || 'workspace';
-const time = (ms: number) => new Date(ms).toLocaleTimeString();
 
 async function refresh() {
   set(actionError, null);
   try {
     accept(await plugin.request('swarm.snapshot'));
   } catch {
-    set(state, {
-      ...(read(state) || { agents: [], updated: 0, mode: 'offline' }),
-      online: false,
-      mode: 'offline',
-    });
+    set(state, { ...(read(state) || { language: 'en', agents: [], updated: 0 }), online: false, mode: 'offline' });
   }
 }
 
-async function update(root: string, change?: RepoEdit) {
+async function chooseLanguage(language: Language) {
+  try {
+    await settings.set('language', language);
+    const current = read(state);
+    if (current) set(state, { ...current, language });
+  } catch {
+    set(actionError, 'Language update failed');
+  }
+}
+
+async function perform(request: () => Promise<View>, change?: RepoEdit) {
   if (read(busy)) return;
   set(busy, true);
   set(actionError, null);
   try {
-    const view = change
-      ? await plugin.request('swarm.repo.edit', { root, change })
-      : await plugin.request('swarm.workspace.init', { root });
+    const view = await request();
     accept(view);
     set(draft, null);
+    if (change?.action === 'add' || change?.action === 'edit') {
+      const position = view.workspace?.declarations.findIndex((r) => r.name === change.name.trim()) ?? -1;
+      if (position >= 0) {
+        filter('');
+        set(page, Math.floor(position / pageSize));
+      }
+    }
   } catch (err) {
     set(actionError, err instanceof Error ? err.message : 'Workspace update failed');
   } finally {
@@ -67,21 +101,76 @@ async function update(root: string, change?: RepoEdit) {
   }
 }
 
-function repoEditor(ws: WorkspaceState, form: Draft | null, disabled: boolean) {
-  const root = ws.path;
-  if (!form || root !== form.root)
+function update(root: string, change?: RepoEdit) {
+  return perform(
+    () =>
+      change
+        ? plugin.request('swarm.repo.edit', { root, change })
+        : plugin.request('swarm.workspace.init', { root }),
+    change
+  );
+}
+
+function mountAction(root: string, change: MountChange) {
+  return perform(() => plugin.request('swarm.mount', { root, change }));
+}
+
+function installations(t: Translate, view: View) {
+  const info = view.installs;
+  if (!info) return null;
+  const ws = view.workspace;
+  const repo = info.repo;
+  function item(title: string, entry: Installation) {
+    const warning = entry.status === 'conflict' || entry.status === 'error';
     return (
-      <Button disabled={disabled} onPress={() => set(draft, { root, name: '', path: '', access: 'write' })}>
-        Add repository
-      </Button>
+      <Text size="xs" tone={warning ? 'warning' : 'neutral'}>
+        {title + ' · ' + t(entry.status) + (warning ? ' · ' + entry.path : '')}
+      </Text>
     );
+  }
+  return (
+    <Stack gap="xs">
+      <Row gap="sm" wrap>
+        {item(t('Global skill'), info.skill)}
+        {item('CLI', info.cli)}
+        {repo && item(t('Repo skill'), repo)}
+      </Row>
+      {!info.auto && (
+        <Text size="xs" muted>
+          {t('Automatic installation is off.')}
+        </Text>
+      )}
+      {[info.skill, info.cli, repo].some((i) => i?.status === 'conflict') && (
+        <Text size="xs" tone="warning">
+          {t('Path conflict. Existing files and unrelated links were left untouched.')}
+        </Text>
+      )}
+      {repo?.ignored && (
+        <Text size="xs" tone="warning">
+          {t('Git ignores the repository skill. Check your ignore rules.')}
+        </Text>
+      )}
+      {ws?.isGitRepo && (repo?.status === 'outdated' || repo?.status === 'missing') && (
+        <Button
+          variant="ghost"
+          disabled={read(busy) || !!read(draft)}
+          onPress={() => perform(() => plugin.request('swarm.skill.install', { root: ws.path }))}
+        >
+          {t(repo.status === 'outdated' ? 'Update repo skill' : 'Install skill in repo')}
+        </Button>
+      )}
+    </Stack>
+  );
+}
+
+function repoEditor(t: Translate, form: Draft, disabled: boolean) {
   const edit = Boolean(form.previousName);
   const change = (fields: Partial<Declaration>) => set(draft, { ...read(draft)!, ...fields });
   const save = () => {
     const current = read(draft);
-    if (!current || current.root !== root) return;
-    void update(root, {
-      action: edit ? 'edit' : 'add',
+    if (!current || current.root !== form.root) return;
+    void update(current.root, {
+      action: current.previousName ? 'edit' : 'add',
       name: current.name,
       ...(current.previousName ? { previousName: current.previousName } : {}),
       repoPath: current.path,
@@ -90,47 +179,47 @@ function repoEditor(ws: WorkspaceState, form: Draft | null, disabled: boolean) {
   };
   return (
     <Card>
-      <Text weight="semibold">{edit ? 'Edit repository' : 'New repository'}</Text>
+      <Text weight="semibold">{t(edit ? 'Edit repository' : 'New repository')}</Text>
       <Input
-        label="Repository name"
+        label={t('Repository name')}
         placeholder="web-client"
         value={form.name}
         onChange={(name) => change({ name })}
         disabled={disabled}
       />
       <Input
-        label="Checkout path (optional)"
+        label={t('Checkout path (optional)')}
         placeholder="repos/<name>"
         value={form.path}
         onChange={(path) => change({ path })}
         disabled={disabled}
       />
       <Select
-        label="Access"
+        label={t('Access')}
         value={form.access}
         options={[
-          { label: 'Write', value: 'write' },
-          { label: 'Read-only', value: 'read-only' },
+          { label: t('Write'), value: 'write' },
+          { label: t('Read-only'), value: 'read-only' },
         ]}
         onChange={(access) => change({ access: access as Access })}
         disabled={disabled}
       />
       <Text size="xs" muted>
-        Relative paths start at the Git root. Saving changes the list only.
+        {t('Relative paths start at the Git root. Saving changes the list only.')}
       </Text>
       <Row gap="xs" wrap>
         <Button variant="solid" disabled={disabled || !form.name.trim()} onPress={save}>
-          Save
+          {t('Save')}
         </Button>
         <Button variant="ghost" disabled={disabled} onPress={() => set(draft, null)}>
-          Cancel
+          {t('Cancel')}
         </Button>
       </Row>
     </Card>
   );
 }
 
-function actions(ws: WorkspaceState, r: Declaration, disabled: boolean) {
+function actions(t: Translate, ws: WorkspaceState, r: Declaration, disabled: boolean) {
   return (
     <Row gap="xs" wrap>
       <Button
@@ -138,7 +227,7 @@ function actions(ws: WorkspaceState, r: Declaration, disabled: boolean) {
         disabled={disabled}
         onPress={() => set(draft, { ...r, root: ws.path, previousName: r.name })}
       >
-        Edit
+        {t('Edit')}
       </Button>
       <Button
         variant="ghost"
@@ -147,16 +236,342 @@ function actions(ws: WorkspaceState, r: Declaration, disabled: boolean) {
           update(ws.path, { action: 'access', name: r.name, access: r.access === 'write' ? 'read-only' : 'write' })
         }
       >
-        {r.access === 'write' ? 'Make read-only' : 'Allow writes'}
+        {t(r.access === 'write' ? 'Make read-only' : 'Allow writes')}
       </Button>
       <Button
         variant="ghost"
         disabled={disabled}
         onPress={() => update(ws.path, { action: 'remove', name: r.name })}
       >
-        Remove
+        {t('Remove')}
       </Button>
     </Row>
+  );
+}
+
+function gitState(t: Translate, dirty: boolean | null) {
+  return t(dirty === null ? 'unknown' : dirty ? 'changed' : 'clean');
+}
+
+function mountedCard(t: Translate, ws: WorkspaceState, r: RepoEntry) {
+  const disabled = read(busy);
+  return (
+    <Card key={r.name}>
+      <Row justify="between" wrap>
+        <Text weight="semibold">{r.name}</Text>
+        <Badge>{t(r.access)}</Badge>
+      </Row>
+      <Text size="xs">
+        {[
+          !r.branch || r.branch === 'detached' ? t('detached') : r.branch,
+          r.sha?.slice(0, 8) || t('unknown'),
+          gitState(t, r.dirty),
+        ].join(' · ')}
+      </Text>
+      <Text size="xs" muted>
+        {r.path}
+      </Text>
+      <Badge tone={r.swarmable ? 'success' : 'neutral'}>{t(r.swarmable ? 'Swarmable' : 'No agent writes')}</Badge>
+      {r.localMount === false ? (
+        <Text muted size="xs">
+          {t('External checkout. Manage it at its original path.')}
+        </Text>
+      ) : (
+        <Row wrap gap="xs">
+          <Button
+            variant="ghost"
+            disabled={disabled}
+            onPress={() =>
+              mountAction(ws.path, {
+                name: r.name,
+                action: 'access',
+                access: r.access === 'write' ? 'read-only' : 'write',
+              })
+            }
+          >
+            {t(r.access === 'write' ? 'Make read-only' : 'Allow writes')}
+          </Button>
+          <Button
+            variant="ghost"
+            disabled={disabled}
+            onPress={() => mountAction(ws.path, { name: r.name, action: 'unmount' })}
+          >
+            {t('Unmount')}
+          </Button>
+        </Row>
+      )}
+    </Card>
+  );
+}
+
+type RowData = {
+  name: string;
+  path: string;
+  access: Access;
+  sourceRepo?: string | null;
+  baseBranch?: string | null;
+  devBranch?: string | null;
+};
+
+function repositories(t: Translate, ws: WorkspaceState) {
+  const main = isMain(ws);
+  const tab = read(section);
+  const form = read(draft);
+  const disabled = read(busy);
+  const declared = new Map(ws.declarations.map((r) => [r.name, r]));
+  const active = new Map(ws.repos.map((r) => [r.name, r]));
+  const mounted = ws.repos.filter((r) => r.mounted);
+  // The other tab includes active but unmounted entries plus catalog-only names, once each.
+  const other = [...ws.repos.filter((r) => !r.mounted), ...ws.declarations.filter((r) => !active.has(r.name))];
+  const showMounted = !main && tab === 'mounted';
+  const staticList = main || tab === 'fallback';
+  const editable = staticList || !ws.dynamicSource;
+  const rows: RowData[] = staticList ? ws.declarations : other;
+  const term = read(search).trim().toLowerCase();
+  const matches = term
+    ? rows.filter((r) =>
+        [r.name, r.sourceRepo, r.path, r.baseBranch, r.devBranch].some((v) => v?.toLowerCase().includes(term))
+      )
+    : rows;
+  const pages = Math.max(1, Math.ceil(matches.length / pageSize));
+  const index = Math.min(read(page), pages - 1);
+  const start = index * pageSize;
+  const toggle = (key: 'mounted' | 'other', count: number) => (
+    <Button variant={(key === 'mounted') === showMounted ? 'solid' : 'ghost'} onPress={() => switchSection(key)}>
+      {t(key === 'mounted' ? 'Mounted' : 'Other') + ' (' + count + ')'}
+    </Button>
+  );
+  return (
+    <Stack gap="sm">
+      <Heading level={3}>
+        {t(main ? 'Repository catalog' : 'Repositories')}
+        {main ? ' (' + ws.declarations.length + ')' : ''}
+      </Heading>
+      {!main && (
+        <Row gap="xs" wrap>
+          {toggle('mounted', mounted.length)}
+          {toggle('other', other.length)}
+        </Row>
+      )}
+      {ws.dynamicSource && (
+        <Text size="xs">
+          {t('Active source')} · {ws.dynamicSource}
+        </Text>
+      )}
+      {ws.configSummary.reposFrom && !ws.dynamicSource && (
+        <Text muted size="xs">
+          {t('Inactive source')} · {ws.configSummary.reposFrom}
+        </Text>
+      )}
+      {showMounted ? (
+        <Stack gap="sm">
+          {!mounted.length && <Text muted>{t('No mounted repositories.')}</Text>}
+          {mounted.map((r) => mountedCard(t, ws, r))}
+        </Stack>
+      ) : (
+        <Stack gap="sm">
+          <Text size="xs">
+            {t(ws.dynamicSource ? 'Static fallback' : 'Static catalog')} · {ws.staticSource}
+          </Text>
+          {ws.dynamicSource && (
+            <Text tone="warning" size="xs">
+              {t('Edits only update repos.json. The active source stays unchanged.')}
+            </Text>
+          )}
+          {ws.dynamicSource && !main && (
+            <Button variant="ghost" onPress={() => switchSection(staticList ? 'other' : 'fallback')}>
+              {t(staticList ? 'Back to active list' : 'Edit static fallback')}
+            </Button>
+          )}
+          {editable && ws.staticSource !== 'repos.json' && (
+            <Text muted size="xs">
+              {t('Saving creates repos.json and keeps the original file.')}
+            </Text>
+          )}
+          <Input
+            label={t('Search repositories')}
+            placeholder={t('Name, source or path')}
+            value={read(search)}
+            onChange={filter}
+            disabled={!!form}
+          />
+          <Row justify="between" wrap>
+            <Text muted size="xs">
+              {matches.length + ' / ' + rows.length + ' · ' + t('matches')}
+            </Text>
+            {!!read(search) && (
+              <Button variant="ghost" disabled={!!form} onPress={() => filter('')}>
+                {t('Clear')}
+              </Button>
+            )}
+            {editable && !form && (
+              <Button
+                disabled={disabled}
+                onPress={() => set(draft, { root: ws.path, name: '', path: '', access: 'write' })}
+              >
+                {t('Add repository')}
+              </Button>
+            )}
+          </Row>
+          {editable && form && !form.previousName && repoEditor(t, form, disabled)}
+          {!matches.length && (
+            <Text muted>
+              {t(
+                term ? 'No matches.' : main || staticList ? 'No repositories declared.' : 'No other repositories.'
+              )}
+            </Text>
+          )}
+          {matches.slice(start, start + pageSize).map((r) => {
+            const entry = editable && declared.get(r.name);
+            if (entry && form?.previousName === r.name) return repoEditor(t, form, disabled);
+            const info = [r.sourceRepo, r.baseBranch ? t('Base') + ' ' + r.baseBranch : r.devBranch, r.path]
+              .filter(Boolean)
+              .join(' · ');
+            return (
+              <Card key={r.name}>
+                <Row justify="between" wrap>
+                  <Text weight="semibold">{r.name}</Text>
+                  <Badge tone={r.access === 'write' ? 'accent' : 'neutral'}>{t(r.access)}</Badge>
+                </Row>
+                {!!info && (
+                  <Text muted size="xs">
+                    {info}
+                  </Text>
+                )}
+                {!staticList && ws.dynamicSource && (
+                  <Text size="xs" muted>
+                    {t(active.has(r.name) ? 'Active source' : 'Static only')}
+                  </Text>
+                )}
+                {!staticList && !ws.dynamicSource && !entry && (
+                  <Text size="xs" muted>
+                    {t('Local discovery')}
+                  </Text>
+                )}
+                {!staticList && (
+                  <Row wrap gap="xs">
+                    <Button
+                      disabled={disabled || !!form}
+                      onPress={() => mountAction(ws.path, { name: r.name, action: 'mount', access: 'write' })}
+                    >
+                      {t('Mount (write)')}
+                    </Button>
+                    <Button
+                      disabled={disabled || !!form}
+                      onPress={() => mountAction(ws.path, { name: r.name, action: 'mount', access: 'read-only' })}
+                    >
+                      {t('Mount (read-only)')}
+                    </Button>
+                  </Row>
+                )}
+                {entry && actions(t, ws, entry, disabled || !!form)}
+              </Card>
+            );
+          })}
+          {pages > 1 && (
+            <Row justify="between" wrap>
+              <Button disabled={!!form || !index} onPress={() => set(page, index - 1)}>
+                {t('Previous')}
+              </Button>
+              <Text size="xs">{index + 1 + ' / ' + pages}</Text>
+              <Button disabled={!!form || index + 1 === pages} onPress={() => set(page, index + 1)}>
+                {t('Next')}
+              </Button>
+            </Row>
+          )}
+        </Stack>
+      )}
+    </Stack>
+  );
+}
+
+function workspace(t: Translate, view?: View | null) {
+  const ws = view?.workspace;
+  if (!ws)
+    return (
+      <Stack>
+        {view && installations(t, view)}
+        <Text muted>{t('Focus a local Git workspace in Orca to inspect its Swarm status and sub-repos.')}</Text>
+      </Stack>
+    );
+  const summary = ws.configSummary;
+  const branch = ws.branch === 'detached' ? t('detached') : ws.branch;
+  return (
+    <Stack gap="sm">
+      <Card>
+        <Row justify="between" wrap>
+          <Text weight="semibold">{ws.displayName}</Text>
+          <Badge tone={ws.isSwarmWorkspace ? 'success' : 'neutral'}>
+            {ws.isSwarmWorkspace
+              ? [t('Swarm Workspace'), ws.level && t(ws.level)].filter(Boolean).join(' · ')
+              : t('Regular Workspace')}
+          </Badge>
+        </Row>
+        <Text size="xs">
+          {ws.isGitRepo
+            ? [branch, ws.sha?.slice(0, 8), gitState(t, ws.dirty)].filter(Boolean).join(' · ')
+            : t('Not a Git repo')}
+        </Text>
+        <Text muted size="xs">
+          {ws.path}
+        </Text>
+        {!ws.isGitRepo && (
+          <Text tone="warning">{t('You must be in a Git repository to enable Multi-Repo Swarm.')}</Text>
+        )}
+        {ws.errors.map((e, i) => (
+          <Text key={i} tone="warning">
+            {diagnostic(t, e)}
+          </Text>
+        ))}
+        {ws.isGitRepo && !ws.isSwarmWorkspace && (
+          <>
+            <Text muted size="xs">
+              {t('Create multi-repo-swarm/config.json and repos.json for Git review.')}
+            </Text>
+            <Button variant="solid" disabled={read(busy)} onPress={() => update(ws.path)}>
+              {t('Enable Multi-Repo Swarm')}
+            </Button>
+          </>
+        )}
+        {ws.isSwarmWorkspace && (
+          <>
+            <Row wrap justify="between">
+              <Text weight="semibold">multi-repo-swarm/</Text>
+              <Badge tone={ws.ignoredPaths.length ? 'warning' : ws.gitChanges?.length ? 'accent' : 'neutral'}>
+                {ws.ignoredPaths.length
+                  ? t('Ignored paths')
+                  : gitState(t, ws.gitChanges === null ? null : !!ws.gitChanges.length)}
+              </Badge>
+            </Row>
+            {ws.gitChanges?.slice(0, 8).map((line) => (
+              <Text key={line} size="xs">
+                {line}
+              </Text>
+            ))}
+            {isMain(ws) && (
+              <>
+                <Text size="xs" muted>
+                  {[
+                    summary.file || t('Defaults'),
+                    summary.aliases + ' ' + t('aliases'),
+                    summary.skillsDirs + ' ' + t('skill folders'),
+                    summary.docs && t('Docs enabled'),
+                    summary.maps.length + ' ' + t('maps'),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </Text>
+                <Text size="xs">
+                  {t('Observers')} · {summary.observers.join(', ') || t('none')}
+                </Text>
+              </>
+            )}
+          </>
+        )}
+        {view && installations(t, view)}
+      </Card>
+      {ws.isSwarmWorkspace && repositories(t, ws)}
+    </Stack>
   );
 }
 
@@ -168,279 +583,120 @@ export function setup(ctx: PanelContext) {
 export default function Panel() {
   const view = read(state);
   const data = view?.snapshot;
-  const ws = view?.workspace;
+  const language = view?.language || 'en';
+  const t = translator(language);
   const tab = read(selected);
-  const isBusy = read(busy);
   const err = read(actionError);
   const queued = data?.jobs.filter((j) => j.state === 'queued').length || 0;
-  const form = read(draft);
-  const editingFallback = read(showFallback);
+  const time = (ms: number) => new Date(ms).toLocaleTimeString(language === 'zh' ? 'zh-CN' : 'en-US');
+  const short = (id?: string | null) => id?.slice(0, 8) || t('workspace');
+  const eventText = (kind: string, detail: string) => {
+    if (!detail) return t('recorded');
+    if (kind === 'workspace' && language === 'zh')
+      return detail.replace(/ (dirty|clean|unknown)(?= · |$)/g, (_, s) => ' ' + label(t, s));
+    return ['receipt', 'interrupted'].includes(kind) ? diagnostic(t, detail) : detail;
+  };
 
+  const reports = (
+    <Stack gap="sm">
+      <Heading level={3}>{t('Recent Goals & Reports')}</Heading>
+      {!data?.reports.length && (
+        <Text muted>{t('Share context with')} · multi-repo-swarm report --summary "..."</Text>
+      )}
+      {data?.reports.slice(0, 5).map((r) => (
+        <Card key={r.seq}>
+          <Text muted size="xs">
+            {[short(r.job), label(t, r.kind), r.actor || r.run || t('local'), r.late && t('late')]
+              .filter(Boolean)
+              .join(' · ')}
+          </Text>
+          <Text>{r.summary}</Text>
+        </Card>
+      ))}
+    </Stack>
+  );
   return (
     <Stack gap="md">
-      <Row justify="between">
+      <Row justify="between" wrap>
         <Heading>Multi-Repo Swarm</Heading>
-        <Button variant="ghost" onPress={refresh}>
-          Refresh
-        </Button>
+        <Row gap="xs">
+          <Button variant="ghost" disabled={!view} onPress={() => chooseLanguage(language === 'zh' ? 'en' : 'zh')}>
+            {language === 'zh' ? 'English' : '中文'}
+          </Button>
+          <Button variant="ghost" onPress={refresh}>
+            {t('Refresh')}
+          </Button>
+        </Row>
       </Row>
-
       <Row gap="sm" wrap>
         <Badge tone={view?.online ? 'success' : 'warning'}>
-          {!view
-            ? 'Connecting'
-            : view.online
-              ? view.mode === 'embedded'
-                ? 'Online · embedded'
-                : 'Online · socket'
-              : 'Offline'}
+          {t(
+            !view
+              ? 'Connecting'
+              : view.online
+                ? view.mode === 'embedded'
+                  ? 'Online · embedded'
+                  : 'Online · socket'
+                : 'Offline'
+          )}
         </Badge>
         <Text muted size="xs">
-          {view?.updated ? 'As of ' + time(view.updated) : 'Waiting for worker'}
+          {view?.updated ? t('As of') + ' ' + time(view.updated) : t('Waiting for worker')}
         </Text>
       </Row>
-
-      {err && <Text tone="danger">{err}</Text>}
-
+      {err && <Text tone="danger">{diagnostic(t, err)}</Text>}
       <Row gap="xs" wrap>
         {tabs.map((name) => (
           <Button key={name} variant={tab === name ? 'solid' : 'ghost'} onPress={() => set(selected, name)}>
-            {name}
+            {t(name)}
           </Button>
         ))}
       </Row>
 
       {tab === 'Workspace' && (
         <Stack gap="md">
-          <Heading level={3}>Workspace Git</Heading>
-          {!ws && (
-            <Card>
-              <Text muted>Focus a local Git workspace in Orca to inspect its Swarm status and sub-repos.</Text>
-            </Card>
-          )}
-          {ws && (
-            <Card>
-              <Row justify="between">
-                <Text weight="semibold">{ws.displayName}</Text>
-                <Badge tone={ws.isSwarmWorkspace ? 'success' : 'neutral'}>
-                  {ws.isSwarmWorkspace
-                    ? `Swarm Workspace${ws.level ? ' · ' + ws.level : ''}`
-                    : 'Regular Workspace'}
-                </Badge>
-              </Row>
-              <Text muted size="xs">
-                {[
-                  ws.isGitRepo
-                    ? `Git: ${ws.branch || 'detached'}${ws.sha ? ' (' + ws.sha.slice(0, 7) + ')' : ''}`
-                    : 'Not a Git repo',
-                  ws.dirty === true ? 'dirty' : ws.dirty === false ? 'clean' : null,
-                  ws.release ? `release=${ws.release}` : null,
-                  ws.task ? `task=${ws.task}` : null,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </Text>
-              <Text muted size="xs">
-                {ws.path}
-              </Text>
-              {!ws.isGitRepo && (
-                <Text tone="warning">You must be in a Git repository to enable Multi-Repo Swarm.</Text>
-              )}
-              {ws.errors.map((e, i) => (
-                <Text key={i} tone="warning">
-                  {e}
-                </Text>
-              ))}
-              {ws.isGitRepo && !ws.isSwarmWorkspace && (
-                <>
-                  <Text muted size="xs">
-                    Create multi-repo-swarm/config.json and repos.json for Git review.
-                  </Text>
-                  <Button variant="solid" disabled={isBusy} onPress={() => update(ws.path)}>
-                    Enable Multi-Repo Swarm
-                  </Button>
-                </>
-              )}
-            </Card>
-          )}
-
-          {ws?.isSwarmWorkspace && (
-            <Stack gap="sm">
-              <Card>
-                <Row wrap justify="between">
-                  <Text weight="semibold">multi-repo-swarm/</Text>
-                  <Badge tone={ws.ignoredPaths.length ? 'warning' : ws.gitChanges?.length ? 'accent' : 'neutral'}>
-                    {ws.ignoredPaths.length
-                      ? 'Ignored paths'
-                      : ws.gitChanges === null
-                        ? 'Unknown'
-                        : ws.gitChanges.length
-                          ? 'Changed'
-                          : 'Clean'}
-                  </Badge>
-                </Row>
-                {ws.gitChanges?.slice(0, 8).map((line) => (
-                  <Text key={line} size="xs">
-                    {line}
-                  </Text>
-                ))}
-                <Text size="xs" muted>
-                  {[
-                    ws.configSummary.file || 'Defaults',
-                    ws.configSummary.aliases + ' aliases',
-                    ws.configSummary.skillsDirs + ' skill folders',
-                    ws.configSummary.docs ? 'Docs enabled' : '',
-                    ws.configSummary.maps.length + ' maps',
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </Text>
-                <Text size="xs">Observers: {ws.configSummary.observers.join(', ') || 'none'}</Text>
-              </Card>
-              <Heading level={3}>Repositories</Heading>
-              <Text weight="semibold">
-                {ws.dynamicSource ? 'From reposFrom · ' + ws.dynamicSource : 'Static · ' + ws.staticSource}
-              </Text>
-              {ws.configSummary.reposFrom && !ws.dynamicSource && (
-                <Text size="xs" muted>
-                  Inactive source: {ws.configSummary.reposFrom}
-                </Text>
-              )}
-              <Text muted size="xs">
-                {ws.swarmableCount} writable mounts · {ws.mountedCount} mounted · {ws.repos.length} total
-              </Text>
-              {ws.dynamicSource && (
-                <>
-                  <Text tone="warning">
-                    The active list comes from another file. Edits only change the static fallback.
-                  </Text>
-                  <Button
-                    variant="ghost"
-                    onPress={() => {
-                      set(showFallback, !editingFallback);
-                      set(draft, null);
-                    }}
-                  >
-                    {editingFallback ? 'Hide fallback' : 'Edit static fallback'}
-                  </Button>
-                </>
-              )}
-              {(!ws.dynamicSource || editingFallback) && (
-                <>
-                  <Text size="xs" muted>
-                    Writes to multi-repo-swarm/repos.json. Removing a declaration keeps its checkout.
-                  </Text>
-                  {ws.staticSource !== 'repos.json' && (
-                    <Text tone="warning">
-                      Saving creates repos.json. It takes precedence over {ws.staticSource}, which stays intact.
-                    </Text>
-                  )}
-                  {repoEditor(ws, form, isBusy)}
-                  {ws.dynamicSource &&
-                    ws.declarations.map((r) => (
-                      <Card key={r.name}>
-                        <Text weight="semibold">
-                          {r.name} · {r.access}
-                        </Text>
-                        <Text muted size="xs">
-                          {r.path || 'Default path'}
-                        </Text>
-                        {actions(ws, r, isBusy)}
-                      </Card>
-                    ))}
-                </>
-              )}
-              {ws.dynamicSource && editingFallback && <Heading level={3}>Active repositories</Heading>}
-              {!ws.repos.length && <Text muted>No repositories detected.</Text>}
-              {ws.repos.map((r) => {
-                const entry = !ws.dynamicSource && ws.declarations.find((d) => d.name === r.name);
-                return (
-                  <Card key={r.name}>
-                    <Row justify="between" wrap>
-                      <Text weight="semibold">{r.name}</Text>
-                      <Badge tone={r.swarmable ? 'success' : 'neutral'}>{r.access}</Badge>
-                    </Row>
-                    <Text size="xs">
-                      {r.mounted
-                        ? [
-                            r.branch || 'detached',
-                            r.sha?.slice(0, 8),
-                            r.dirty === true ? 'changed' : r.dirty === false ? 'clean' : '',
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')
-                        : 'Not mounted'}
-                    </Text>
-                    <Text muted size="xs">
-                      {r.path}
-                    </Text>
-                    {entry && r.access !== entry.access && (
-                      <Text tone="warning">Local mount limits access. Declared: {entry.access}</Text>
-                    )}
-                    {entry
-                      ? actions(ws, entry, isBusy)
-                      : !ws.dynamicSource && (
-                          <Text size="xs" muted>
-                            Detected locally · undeclared
-                          </Text>
-                        )}
-                  </Card>
-                );
-              })}
-            </Stack>
-          )}
-
-          <Heading level={3}>Recent Goals &amp; Reports</Heading>
-          {!data?.reports.length && (
-            <Text muted>Use `multi-repo-swarm report --summary "..."` to share context.</Text>
-          )}
-          {data?.reports.slice(0, 5).map((r) => (
-            <Card key={r.seq}>
-              <Text muted size="xs">
-                {`${short(r.job)} · ${r.kind} · ${r.actor || r.run || 'local'}${r.late ? ' · late' : ''}`}
-              </Text>
-              <Text>{r.summary}</Text>
-            </Card>
-          ))}
+          {workspace(t, view)}
+          {reports}
         </Stack>
       )}
 
       {tab === 'Swarm' && (
         <Stack gap="md">
-          <Heading level={3}>Orca Agents (Focused Workspace)</Heading>
-          {!view?.agents.length && <Text muted>No active native agents reported.</Text>}
+          <Heading level={3}>{t('Orca Agents (Focused Workspace)')}</Heading>
+          {!view?.agents.length && <Text muted>{t('No active native agents reported.')}</Text>}
           {view?.agents.map((a, i) => (
             <Row key={i} justify="between">
-              <Text>{a.title ? `${a.agent} · ${a.title}` : a.agent}</Text>
-              <Badge>{a.state}</Badge>
+              <Text>{a.title ? a.agent + ' · ' + a.title : a.agent}</Text>
+              <Badge>{label(t, a.state)}</Badge>
             </Row>
           ))}
-
-          <Heading level={3}>Jobs &amp; Sessions</Heading>
-          {!data?.jobs.length && <Text muted>No recorded jobs yet.</Text>}
+          {reports}
+          <Heading level={3}>{t('Jobs & Sessions')}</Heading>
+          {!data?.jobs.length && <Text muted>{t('No recorded jobs yet.')}</Text>}
           {data?.jobs.map((j) => (
             <Card key={j.id}>
               <Row justify="between">
-                <Text weight="semibold">{`${j.actor || 'local'} · ${short(j.id)}`}</Text>
-                <Badge tone={j.state === 'held' || j.state === 'running' ? 'accent' : 'neutral'}>{j.state}</Badge>
+                <Text weight="semibold">{(j.actor || t('local')) + ' · ' + short(j.id)}</Text>
+                <Badge tone={j.state === 'held' || j.state === 'running' ? 'accent' : 'neutral'}>
+                  {label(t, j.state)}
+                </Badge>
               </Row>
-              <Text>{j.goal}</Text>
+              <Text>{j.goal === 'Holding shared lane' ? t('Holding shared lane') : j.goal}</Text>
               <Text muted size="xs">
-                {`${j.target}${j.retryOf ? ' · retry of ' + short(j.retryOf) : ''}`}
+                {j.target + (j.retryOf ? ' · ' + t('retry of') + ' ' + short(j.retryOf) : '')}
               </Text>
               {j.warnings.map((w, i) => (
                 <Text key={i} tone="warning">
-                  {w}
+                  {diagnostic(t, w)}
                 </Text>
               ))}
             </Card>
           ))}
-
           {data?.timeline
             .filter((e) => e.possible || e.kind === 'workspace')
             .map((e) => (
               <Text key={e.seq} muted size="xs">
-                {`${e.possible || short(e.job)} · ${e.detail}`}
+                {(diagnostic(t, e.possible) || short(e.job)) + ' · ' + eventText(e.kind, e.detail)}
               </Text>
             ))}
         </Stack>
@@ -448,36 +704,55 @@ export default function Panel() {
 
       {tab === 'Lanes' && (
         <Stack gap="md">
-          <Heading level={3}>Shared Lanes &amp; Leases</Heading>
-          <Text muted size="xs">{`${data?.leases.length || 0} active lease(s) · ${queued} queued`}</Text>
-          {!data?.leases.length && <Text muted>{view?.online ? 'All lanes free.' : 'Lane state unknown.'}</Text>}
+          <Heading level={3}>{t('Shared Lanes & Leases')}</Heading>
+          <Text muted size="xs">
+            {(data?.leases.length || 0) + ' ' + t('active leases') + ' · ' + queued + ' ' + t('queued')}
+          </Text>
+          {!data?.leases.length && (
+            <Text muted>{t(view?.online ? 'All lanes free.' : 'Lane state unknown.')}</Text>
+          )}
           {data?.leases.map((l) => (
             <Card key={l.resource}>
               <Text weight="semibold">{l.resource}</Text>
-              <Text size="xs">{`Owner ${short(l.owner)} · expires ${time(l.expires)}`}</Text>
+              <Text size="xs">
+                {t('Owner') + ' ' + short(l.owner) + ' · ' + t('expires') + ' ' + time(l.expires)}
+              </Text>
             </Card>
           ))}
           {data?.jobs
             .filter((j) => j.state === 'queued')
             .map((j) => (
-              <Text key={j.id} size="xs">{`Queued · ${short(j.id)} · ${j.target}`}</Text>
+              <Text key={j.id} size="xs">
+                {t('Queued') + ' · ' + short(j.id) + ' · ' + j.target}
+              </Text>
             ))}
-
-          <Heading level={3}>Deploy Observations</Heading>
+          <Heading level={3}>{t('Deploy Observations')}</Heading>
           {!data?.modules.length && (
             <Text muted>
-              Pipe `multi-repo-swarm observe --module ... --json | multi-repo-swarm report --kind deploy --file -`.
+              {t('Report observations with')} · multi-repo-swarm observe --module ... --json | multi-repo-swarm
+              report --kind deploy --file -
             </Text>
           )}
-          {data?.modules.map((m, i) => (
-            <Card key={i}>
-              <Text weight="semibold">{`${m.module}${m.type ? ' · ' + m.type : ''} · ${m.status || 'unknown'}`}</Text>
-              <Text size="xs">
-                {[m.task, m.lane, m.run ? 'Run ' + m.run : ''].filter(Boolean).join(' · ') || 'No target metadata'}
+          {data?.modules.map((m) => (
+            <Card key={m.module}>
+              <Text weight="semibold">
+                {[m.module, m.type, label(t, m.status || 'unknown')].filter(Boolean).join(' · ')}
               </Text>
-              <Text size="xs">{`Gate ${m.gateCommit || 'unknown'} · Build ${m.commit || 'unknown'}`}</Text>
+              <Text size="xs">
+                {[m.task, m.lane, m.run ? t('Run') + ' ' + m.run : ''].filter(Boolean).join(' · ') ||
+                  t('No target metadata')}
+              </Text>
+              <Text size="xs">
+                {t('Gate') +
+                  ' ' +
+                  (m.gateCommit || t('unknown')) +
+                  ' · ' +
+                  t('Build') +
+                  ' ' +
+                  (m.commit || t('unknown'))}
+              </Text>
               {m.deployed && <Text size="xs">{m.deployed}</Text>}
-              {m.missing && m.missing !== '[]' && <Text tone="warning">{`Gaps: ${m.missing}`}</Text>}
+              {m.missing && m.missing !== '[]' && <Text tone="warning">{t('Gaps') + ' · ' + m.missing}</Text>}
             </Card>
           ))}
         </Stack>
@@ -486,17 +761,16 @@ export default function Panel() {
       {tab === 'Timeline' && (
         <Stack gap="sm">
           <Text muted size="xs">
-            Latest 50 events · newest first
+            {t('Latest 50 events · newest first')}
           </Text>
-          {!data?.timeline.length && <Text muted>No events yet.</Text>}
+          {!data?.timeline.length && <Text muted>{t('No events yet.')}</Text>}
           {data?.timeline.map((e) => (
             <Card key={e.seq}>
-              <Text
-                muted
-                size="xs"
-              >{`${time(e.at)} · ${short(e.job)} · ${e.kind}${e.late ? ' · late' : ''}`}</Text>
-              <Text>{e.detail || 'recorded'}</Text>
-              {e.possible && <Text tone="warning">{e.possible}</Text>}
+              <Text muted size="xs">
+                {[time(e.at), short(e.job), label(t, e.kind), e.late && t('late')].filter(Boolean).join(' · ')}
+              </Text>
+              <Text>{eventText(e.kind, e.detail)}</Text>
+              {e.possible && <Text tone="warning">{diagnostic(t, e.possible)}</Text>}
             </Card>
           ))}
         </Stack>

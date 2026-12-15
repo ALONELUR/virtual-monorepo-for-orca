@@ -1,5 +1,6 @@
 export type Access = 'read-only' | 'write';
-export type Declaration = { name: string; path: string; access: Access };
+export type Language = 'en' | 'zh';
+export type Declaration = { name: string; path: string; access: Access; sourceRepo?: string; baseBranch?: string };
 export type RepoEdit = {
   action: 'add' | 'edit' | 'remove' | 'access' | 'toggle';
   name: string;
@@ -8,7 +9,16 @@ export type RepoEdit = {
   access?: Access;
 };
 
+export type MountChange = { action: 'mount' | 'unmount' | 'access'; name: string; access?: Access };
+export type Installation = {
+  status: 'missing' | 'installed' | 'outdated' | 'error' | 'conflict';
+  path: string;
+  ignored?: boolean;
+  code?: string;
+};
+export type UserInstall = { skill: Installation; cli: Installation };
 export type RepoEntry = {
+  localMount?: boolean;
   name: string;
   path: string;
   mounted: boolean;
@@ -108,6 +118,8 @@ export type Snapshot = {
 };
 
 export type View = {
+  installs?: UserInstall & { repo?: Installation; auto: boolean };
+  language: Language;
   online: boolean;
   mode: 'embedded' | 'client' | 'offline';
   updated: number;
@@ -120,6 +132,8 @@ declare module 'orca' {
   interface PluginRequests {
     'swarm.snapshot': { output: View };
     'swarm.workspace.init': { input: { root: string }; output: View };
+    'swarm.skill.install': { input: { root: string }; output: View };
+    'swarm.mount': { input: { root: string; change: MountChange }; output: View };
     'swarm.repo.edit': { input: { root: string; change: RepoEdit }; output: View };
   }
   interface PluginPanelEvents {

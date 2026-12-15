@@ -15,7 +15,13 @@ orca plugin open local.multi-repo-swarm --panel multi-repo-swarm
 
 Focus a local Git checkout. Choose **Workspace → Enable Multi-Repo Swarm**. This creates `multi-repo-swarm/config.json` and `multi-repo-swarm/repos.json` at the Git root. A parent checkout is enabled exactly when it has a local `multi-repo-swarm/` directory. A plain folder cannot be enabled, even if it contains a directory with that name. The plugin never initializes Git.
 
-To run the CLI from anywhere, use the absolute path to `bin/multi-repo-swarm.mjs` or optionally run `node bin/multi-repo-swarm.mjs install-cli` from the plugin directory to link the CLI and agent skill. The examples below assume the executable is on your PATH.
+## CLI and agent skill
+
+Enabling the worker installs links at `~/.local/bin/multi-repo-swarm` and `~/.agents/skills/multi-repo-swarm`. Add `~/.local/bin` to PATH if necessary. Disable **Auto-install skill and CLI** to stop automatic installation. Disabling or reloading the plugin leaves existing links in place. The installer repairs dangling links and recognizes earlier plugin installations. A file, directory or unrelated live link is preserved and reported as a conflict.
+
+Run `node bin/multi-repo-swarm.mjs install-cli --check` to inspect the links. Omit `--check` for a manual install. **Install skill in repo** or `multi-repo-swarm install-skill --path <checkout>` copies a regular file to `.agents/skills/multi-repo-swarm/SKILL.md` under the Git root for review. **Update repo skill** replaces an outdated local copy with the bundled version. Inspect any local edits before updating. The installer rejects linked path components.
+
+## Manage declarations
 
 ```sh
 # From anywhere inside the parent checkout
@@ -32,9 +38,43 @@ multi-repo-swarm workspace --json
 
 `--workspace <dir>` selects a different parent checkout. `workspace`, `init` and `repo list` also accept `--path <dir>` for the parent. For `repo add` and `repo edit`, `--path` specifies the child checkout relative to the parent Git root, or an absolute path. Prefer relative paths in shared files.
 
+## Workspace views
+
+- **Main and master** open the repository catalog. Search by name, source repository, path or branch across the entire list. Results show eight entries per page. Local mount availability does not affect this list.
+- **Other branches** open **Mounted**, showing only checked-out repositories with their branch, commit, changes and access. **Other** combines unmounted entries from the active list with names found only in the static catalog. **Edit static fallback** opens the entire editable list when a dynamic source is active.
+- Choose **中文** or **English** in the panel header, or change **Language** in Orca plugin settings. The panel and status bar follow the same setting. Repository names, tool output and agent reports keep their original text.
+- For multiple skill sources, the first directory in `sources.skillsDirs` that provides a given skill name wins. Put workspace-specific skills first.
+
+## Local worktrees
+
+On a working branch, open **Other** and choose **Mount (write)** or **Mount (read-only)**. The parent repository needs a local source clone for each checkout. For example, add these fields to `multi-repo-swarm/config.json`:
+
+```json
+{
+  "sourceRoots": ["~/code", "../sources"],
+  "sourceMapFiles": ["~/code/checkouts.json"],
+  "reposDir": "repos"
+}
+```
+
+Use a map such as `{"team/api":"./api-checkout"}`. The CLI `--source` override is relative to the invoking directory. A declaration's `sourcePath` resolves from the Git root. Either override is authoritative. Otherwise the plugin checks map files first, then each configured source root, by repository identifier and then by name. Map values resolve relative to the map file. Root and map settings resolve from the Git root. All support `~/`. Missing sources produce a local diagnostic. There is no automatic clone or fetch.
+
+```sh
+multi-repo-swarm repo mount api --access write --branch feature/search --base main
+multi-repo-swarm repo mount schemas --access read-only --source ../schemas
+multi-repo-swarm repo access api --access read-only
+multi-repo-swarm repo unmount schemas
+```
+
+Both interfaces reserve `main` and `master` for catalog management. Mounts go under `<reposDir>/<name>`. A writable checkout uses the requested branch, the declared development branch or a generated `swarm/<parent>/<name>` branch. Existing branches retain their commits. New branches and detached read-only checkouts prefer the local `origin/<base>` reference, then the local base, then HEAD when no explicit base was requested. If a branch is busy, the error names its checkout.
+
+On a mounted repository, **Make read-only**, **Allow writes**, `repo access` and `repo toggle` change local collaboration metadata in `.local.json`. This leaves Git branches and filesystem permissions unchanged. A detached checkout stays detached. Mounts are local state. Review any warning about Git-visible paths before sharing changes.
+
+**Unmount** requires a clean checkout. It removes a linked Git worktree or unlinks a legacy symlink, preserving the external checkout, Git branch and catalog entry. Ordinary clones and paths outside the mount directory are protected. CLI-only `repo unmount <name> --force` can discard uncommitted files in a linked worktree. Use it only after confirming that loss is intended.
+
 ## What changes on disk
 
-The Workspace panel and CLI share a writer. **Add repository**, **Edit**, **Make read-only**, **Allow writes** and **Remove** update the static declaration in `multi-repo-swarm/repos.json`. A name alone defaults to `repos/<name>`. No operation clones, renames or deletes the checkout. Access is collaboration metadata. Only a mounted writable Git checkout is counted as swarmable. Detected but undeclared checkouts under `repos/` are shown separately as local discoveries. Local mount metadata may further restrict access.
+In the static catalog, **Add repository**, **Edit**, **Make read-only**, **Allow writes** and **Remove** update the static declaration in `multi-repo-swarm/repos.json`. A name alone defaults to `repos/<name>`. Catalog edits leave the checkout intact. Access is collaboration metadata. Only a mounted writable Git checkout is counted as swarmable. Detected but undeclared checkouts under `repos/` are shown separately as local discoveries. Local mount metadata may further restrict access.
 
 Inspect the changes before sharing:
 
@@ -52,7 +92,7 @@ Copy [the example directory](examples/multi-repo-swarm/) into a Git root for a w
 
 - The static list accepts an array or an object with a `repos` array. Entries may be names or objects containing `name`, `path`, `access`, `repo`, `base` and `branch`. On the first edit of a YAML or inline list, the writer saves a JSON copy and leaves the original intact. Later edits use the JSON file. Existing metadata is retained.
 - A `reposFrom` value such as `releases/{release}/release.json` selects a dynamic list relative to the Git root. The variables `{release}`, `{task}` and `{branch}` come from the current branch, including `release/<id>` and `task/<id>/<name>`. A resolved list replaces the static list. The panel names the active source and exposes **Edit static fallback** separately. Edits never rewrite an upstream manifest. When the template cannot resolve or its source is missing, the static list applies.
-- Paths in `sources` and relative observer commands resolve from the configuration directory. Review executable commands before running them in a checkout you did not author. The panel reads metadata only. `context docs`, `context query` and `observe` can run explicitly configured commands with your user permissions. Keep credentials out of shared files and reports.
+- Paths in `sources` and relative observer commands resolve from the configuration directory. Review executable commands before running them in a checkout you did not author. The panel never runs an observer automatically. `context docs`, `context query` and `observe` can run explicitly configured commands with your user permissions. Keep credentials out of shared files and reports.
 
 ```sh
 multi-repo-swarm context overview
