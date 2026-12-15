@@ -1,0 +1,32 @@
+{
+  "name": "Checkout",
+  "sources": {
+    "skillsDirs": [
+      "./skills"
+    ],
+    "docs": {
+      "cwd": ".",
+      "dirs": [
+        "./docs"
+      ]
+    },
+    "maps": {
+      "services": "./maps/services.tsv"
+    }
+  },
+  "observers": {
+    "default": {
+      "description": "Sample observer that reports coverage gaps without a network request.",
+      "command": [
+        "node",
+        "./observer-http.example.mjs"
+      ]
+    }
+  },
+  "aliases": [
+    {
+      "pattern": "^staging[-_](.+)$",
+      "template": "cloud/staging/staging-$1"
+    }
+  ]
+}

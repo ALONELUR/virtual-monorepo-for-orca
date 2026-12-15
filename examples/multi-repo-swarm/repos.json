@@ -1,0 +1,15 @@
+[
+  {
+    "name": "checkout-api",
+    "access": "write"
+  },
+  {
+    "name": "web-client",
+    "path": "repos/web-client",
+    "access": "write"
+  },
+  {
+    "name": "schemas",
+    "access": "read-only"
+  }
+]

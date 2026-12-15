@@ -1,0 +1,55 @@
+{
+  "manifestVersion": 2,
+  "id": "multi-repo-swarm",
+  "name": "Multi-Repo Swarm",
+  "version": "0.1.0",
+  "description": "Multi-repo swarm development in Orca: repo-local multi-repo-swarm/ config, mounted swarmable business sub-repos, and shared test-lane mutex.",
+  "engines": {
+    "orca": ">=1.4.248"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "events": [
+      { "on": "agent.status.changed" },
+      { "on": "workspace.changed" }
+    ],
+    "panels": [
+      {
+        "id": "multi-repo-swarm",
+        "title": "Multi-Repo Swarm",
+        "icon": "layers",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "swarm-status",
+        "text": "Swarm: idle",
+        "icon": "layers",
+        "tooltip": "Multi-Repo Swarm workspace & shared lane queue"
+      }
+    ],
+    "settings": [
+      {
+        "key": "leaseSeconds",
+        "type": "number",
+        "title": "Default lease TTL (seconds)",
+        "default": 600
+      },
+      {
+        "key": "associationWindowSeconds",
+        "type": "number",
+        "title": "Inferred trace window (seconds)",
+        "default": 120
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "agent:read" },
+    { "kind": "workspace:read" },
+    { "kind": "settings:own" }
+  ]
+}
