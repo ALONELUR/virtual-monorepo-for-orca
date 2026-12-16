@@ -1,0 +1,1212 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>virtual-monorepo-orchestration (vmo) 项目结构与核心流程 v2</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--background, #ffffff);
+    color: var(--foreground, #14171f);
+    font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif);
+    font-size: 13.5px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+  code, pre, .mono {
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  }
+  body {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 28px 24px 48px;
+  }
+  .vmo-root {
+    --vmo-blue: var(--chart-1, #2563eb);
+    --vmo-teal: var(--chart-2, #0d9488);
+    --vmo-amber: var(--chart-3, #d97706);
+    --vmo-purple: var(--chart-4, #7c3aed);
+    --vmo-rose: var(--chart-5, #e11d48);
+    --vmo-blue-soft: color-mix(in srgb, var(--chart-1, #2563eb) 11%, transparent);
+    --vmo-teal-soft: color-mix(in srgb, var(--chart-2, #0d9488) 12%, transparent);
+    --vmo-amber-soft: color-mix(in srgb, var(--chart-3, #d97706) 12%, transparent);
+    --vmo-purple-soft: color-mix(in srgb, var(--chart-4, #7c3aed) 12%, transparent);
+    --vmo-rose-soft: color-mix(in srgb, var(--chart-5, #e11d48) 12%, transparent);
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding-bottom: 12px;
+  }
+
+  .vmo-hero {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border, #e2e8f0);
+  }
+  .vmo-title-group h1 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .vmo-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: var(--vmo-blue-soft);
+    color: var(--vmo-blue);
+    border: 1px solid color-mix(in srgb, var(--vmo-blue) 28%, transparent);
+  }
+  .vmo-badge-teal {
+    background: var(--vmo-teal-soft);
+    color: var(--vmo-teal);
+    border-color: color-mix(in srgb, var(--vmo-teal) 28%, transparent);
+  }
+  .vmo-subtitle {
+    margin: 5px 0 0;
+    color: var(--muted-foreground, #5b6475);
+    font-size: 12.5px;
+  }
+  .vmo-mode-toggle {
+    display: inline-flex;
+    gap: 4px;
+    background: var(--muted, #f1f5f9);
+    padding: 3px;
+    border-radius: var(--radius, 8px);
+    border: 1px solid var(--border, #e2e8f0);
+  }
+  .vmo-mode-btn {
+    border: 0;
+    background: transparent;
+    color: var(--muted-foreground, #5b6475);
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    border-radius: calc(var(--radius, 8px) - 2px);
+    cursor: pointer;
+  }
+  .vmo-mode-btn.active {
+    background: var(--background, #ffffff);
+    color: var(--foreground, #14171f);
+    box-shadow: 0 1px 2px rgba(0,0,0,0.06);
+  }
+
+  .vmo-kpis {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 10px;
+  }
+  .vmo-kpi {
+    background: var(--card, #f8fafc);
+    color: var(--card-foreground, #14171f);
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: var(--radius, 10px);
+    padding: 12px 14px;
+  }
+  .vmo-kpi-val {
+    font-size: 19px;
+    font-weight: 750;
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+  }
+  .vmo-kpi-label { font-size: 12px; font-weight: 600; margin-top: 3px; }
+  .vmo-kpi-sub { font-size: 11px; color: var(--muted-foreground, #5b6475); margin-top: 2px; }
+
+  .vmo-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    border-bottom: 1px solid var(--border, #e2e8f0);
+    padding-bottom: 10px;
+  }
+  .vmo-tab {
+    border: 1px solid var(--border, #e2e8f0);
+    background: var(--card, #f8fafc);
+    color: var(--muted-foreground, #5b6475);
+    padding: 7px 13px;
+    font-size: 12.5px;
+    font-weight: 600;
+    border-radius: var(--radius, 8px);
+    cursor: pointer;
+  }
+  .vmo-tab:hover {
+    background: var(--accent, #eff6ff);
+    color: var(--accent-foreground, #1d4ed8);
+  }
+  .vmo-tab.active {
+    background: var(--primary, #2563eb);
+    color: var(--primary-foreground, #ffffff);
+    border-color: var(--primary, #2563eb);
+  }
+  .vmo-section { display: none; flex-direction: column; gap: 14px; }
+  .vmo-section.active { display: flex; }
+  .vmo-root.show-all .vmo-tabs { display: none; }
+  .vmo-root.show-all .vmo-section { display: flex; padding-top: 8px; border-top: 1px dashed var(--border, #e2e8f0); }
+  .vmo-root.show-all .vmo-section:first-of-type { border-top: 0; padding-top: 0; }
+
+  .vmo-card {
+    background: var(--card, #f8fafc);
+    color: var(--card-foreground, #14171f);
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: var(--radius, 10px);
+    padding: 16px;
+  }
+  .vmo-card-title {
+    margin: 0 0 6px;
+    font-size: 14px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .vmo-card-desc {
+    margin: 0 0 12px;
+    font-size: 12.5px;
+    color: var(--muted-foreground, #5b6475);
+  }
+
+  .vmo-svg-wrap {
+    width: 100%;
+    overflow-x: auto;
+    background: var(--background, #ffffff);
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: var(--radius, 8px);
+    padding: 12px;
+  }
+  svg.vmo-diagram { width: 100%; height: auto; display: block; min-width: 680px; }
+  .arch-node { cursor: pointer; }
+  .arch-node:hover rect.node-box { stroke-width: 2.2; }
+  .arch-node.selected rect.node-box { stroke-width: 2.6; filter: drop-shadow(0 2px 6px rgba(37,99,235,0.18)); }
+
+  .vmo-inspector {
+    margin-top: 12px;
+    background: var(--background, #ffffff);
+    border: 1px solid var(--border, #e2e8f0);
+    border-left: 3px solid var(--vmo-blue);
+    border-radius: var(--radius, 8px);
+    padding: 12px 14px;
+  }
+  .vmo-inspector h4 {
+    margin: 0 0 6px;
+    font-size: 13.5px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .vmo-inspector p { margin: 0 0 8px; font-size: 12.5px; color: var(--muted-foreground, #5b6475); }
+  .vmo-chip-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  .vmo-chip {
+    font-size: 11.5px;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: var(--muted, #f1f5f9);
+    color: var(--foreground, #14171f);
+    border: 1px solid var(--border, #e2e8f0);
+  }
+
+  .vmo-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+    gap: 12px;
+  }
+
+  .vmo-table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: var(--radius, 8px);
+    background: var(--background, #ffffff);
+  }
+  table.vmo-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  table.vmo-table th {
+    text-align: left;
+    padding: 9px 12px;
+    background: var(--muted, #f1f5f9);
+    color: var(--muted-foreground, #5b6475);
+    font-weight: 600;
+    font-size: 11.5px;
+    border-bottom: 1px solid var(--border, #e2e8f0);
+    white-space: nowrap;
+  }
+  table.vmo-table td {
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--border, #e2e8f0);
+    vertical-align: top;
+  }
+  table.vmo-table tr:last-child td { border-bottom: 0; }
+
+  .vmo-pre {
+    margin: 0;
+    padding: 12px 14px;
+    border-radius: var(--radius, 8px);
+    background: var(--background, #ffffff);
+    border: 1px solid var(--border, #e2e8f0);
+    font-size: 11.5px;
+    line-height: 1.5;
+    overflow-x: auto;
+    color: var(--foreground, #14171f);
+  }
+
+  .vmo-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .vmo-filter-btn {
+    border: 1px solid var(--border, #e2e8f0);
+    background: var(--background, #ffffff);
+    color: var(--muted-foreground, #5b6475);
+    padding: 4px 10px;
+    font-size: 11.5px;
+    font-weight: 600;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+  .vmo-filter-btn.active {
+    background: var(--foreground, #14171f);
+    color: var(--background, #ffffff);
+    border-color: var(--foreground, #14171f);
+  }
+
+  .vmo-tree { display: flex; flex-direction: column; gap: 5px; }
+  .vmo-tree-group {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted-foreground, #5b6475);
+    margin: 8px 0 2px;
+  }
+  .vmo-tree-group:first-child { margin-top: 0; }
+  .vmo-file-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 10px;
+    border-radius: 7px;
+    background: var(--background, #ffffff);
+    border: 1px solid var(--border, #e2e8f0);
+    cursor: pointer;
+  }
+  .vmo-file-row:hover {
+    background: var(--accent, #eff6ff);
+    border-color: color-mix(in srgb, var(--vmo-blue) 40%, transparent);
+  }
+  .vmo-file-row.selected {
+    border-color: var(--vmo-blue);
+    box-shadow: inset 3px 0 0 var(--vmo-blue);
+  }
+  .vmo-file-row.hidden { display: none; }
+  .vmo-file-path { font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .vmo-file-row.status-delete .vmo-file-path { text-decoration: line-through; color: var(--muted-foreground, #5b6475); }
+
+  .vmo-tag {
+    font-size: 10.5px;
+    font-weight: 700;
+    padding: 1px 7px;
+    border-radius: 999px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .tag-keep { background: var(--vmo-teal-soft); color: var(--vmo-teal); }
+  .tag-new { background: var(--vmo-blue-soft); color: var(--vmo-blue); }
+  .tag-rename { background: var(--vmo-purple-soft); color: var(--vmo-purple); }
+  .tag-delete { background: var(--vmo-rose-soft); color: var(--vmo-rose); }
+  .tag-amber { background: var(--vmo-amber-soft); color: var(--vmo-amber); }
+
+  .vmo-bar-track {
+    height: 12px;
+    border-radius: 999px;
+    background: var(--muted, #f1f5f9);
+    overflow: hidden;
+    display: flex;
+    border: 1px solid var(--border, #e2e8f0);
+    margin: 8px 0 6px;
+  }
+  .vmo-bar-seg { height: 100%; }
+
+  .vmo-flow-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .vmo-flow-btn {
+    border: 1px solid var(--border, #e2e8f0);
+    background: var(--background, #ffffff);
+    color: var(--foreground, #14171f);
+    padding: 6px 11px;
+    border-radius: var(--radius, 8px);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .vmo-flow-btn.active {
+    background: var(--vmo-blue-soft);
+    color: var(--vmo-blue);
+    border-color: var(--vmo-blue);
+  }
+  .vmo-steps-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+    gap: 8px;
+    margin-top: 10px;
+  }
+  .vmo-step-card {
+    background: var(--background, #ffffff);
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: 8px;
+    padding: 10px 12px;
+    cursor: pointer;
+  }
+  .vmo-step-card.active { border-color: var(--vmo-blue); background: var(--vmo-blue-soft); }
+  .vmo-step-card.branch-reject.active { border-color: var(--vmo-rose); background: var(--vmo-rose-soft); }
+  .vmo-step-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 700;
+    background: var(--muted, #f1f5f9);
+    color: var(--foreground, #14171f);
+    margin-right: 6px;
+  }
+  .vmo-step-card.active .vmo-step-num { background: var(--vmo-blue); color: #ffffff; }
+  .vmo-step-card.branch-reject.active .vmo-step-num { background: var(--vmo-rose); color: #ffffff; }
+  .vmo-step-title { font-size: 12.5px; font-weight: 700; display: flex; align-items: center; }
+  .vmo-step-body { margin-top: 5px; font-size: 12px; color: var(--muted-foreground, #5b6475); }
+  .vmo-step-controls { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; }
+  .vmo-btn {
+    border: 1px solid var(--border, #e2e8f0);
+    background: var(--background, #ffffff);
+    color: var(--foreground, #14171f);
+    padding: 5px 11px;
+    font-size: 12px;
+    font-weight: 600;
+    border-radius: 7px;
+    cursor: pointer;
+  }
+  .vmo-btn:hover { background: var(--accent, #eff6ff); color: var(--accent-foreground, #1d4ed8); }
+  .vmo-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+  .vmo-mockup {
+    background: var(--background, #ffffff);
+    border: 1px solid var(--border, #e2e8f0);
+    border-radius: var(--radius, 10px);
+    padding: 16px;
+  }
+  .vmo-mock-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border, #e2e8f0);
+    margin-bottom: 12px;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .vmo-mock-pills { display: flex; gap: 6px; }
+  .vmo-mock-pill {
+    padding: 4px 10px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    font-weight: 600;
+    border: 1px solid var(--border, #e2e8f0);
+    background: var(--muted, #f1f5f9);
+    color: var(--muted-foreground, #5b6475);
+    cursor: pointer;
+  }
+  .vmo-mock-pill.active {
+    background: var(--primary, #2563eb);
+    color: var(--primary-foreground, #ffffff);
+    border-color: var(--primary, #2563eb);
+  }
+  .vmo-mock-list { display: flex; flex-direction: column; gap: 7px; }
+  .vmo-mock-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 7px;
+    background: var(--card, #f8fafc);
+    border: 1px solid var(--border, #e2e8f0);
+    font-size: 12px;
+  }
+  .vmo-code-inline {
+    background: var(--muted, #f1f5f9);
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-size: 11.5px;
+  }
+  .vmo-search {
+    width: 100%;
+    max-width: 280px;
+    padding: 6px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--input, #cbd5e1);
+    background: var(--background, #ffffff);
+    color: var(--foreground, #14171f);
+    font-size: 12px;
+  }
+  .vmo-priority-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--background, #ffffff);
+    border: 1px solid var(--border, #e2e8f0);
+    font-size: 12px;
+  }
+  .vmo-prio-step { padding: 4px 9px; border-radius: 6px; font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="vmo-root" id="vmoRoot">
+
+  <div class="vmo-hero">
+    <div class="vmo-title-group">
+      <h1>
+        virtual-monorepo-orchestration
+        <span class="vmo-badge mono">vmo v2</span>
+        <span class="vmo-badge vmo-badge-teal">对齐 Orca AppData 存储 · PR 归属 dispatchId 可打回</span>
+      </h1>
+      <p class="vmo-subtitle">
+        Git 仓只存团队静态目录与配置，Task 分配与合入状态仿照 Orca orchestration.db 统一放本机运行态存储，每个合入 PR 绑定原生 dispatchId 支持冲突打回原 Worker 原地修复。
+      </p>
+    </div>
+    <div class="vmo-mode-toggle" role="group" aria-label="视图模式">
+      <button class="vmo-mode-btn active" id="modeTabbed" type="button">分页视图</button>
+      <button class="vmo-mode-btn" id="modeAll" type="button">展开全部</button>
+    </div>
+  </div>
+
+  <div class="vmo-kpis">
+    <div class="vmo-kpi">
+      <div class="vmo-kpi-val" style="color:var(--vmo-teal)">零任务文件入 Git</div>
+      <div class="vmo-kpi-label">SQLite · vmo.db</div>
+      <div class="vmo-kpi-sub">CLI 和插件共用本机数据库</div>
+    </div>
+    <div class="vmo-kpi">
+      <div class="vmo-kpi-val" style="color:var(--vmo-blue)">dispatch:&lt;id&gt;</div>
+      <div class="vmo-kpi-label">PR 归属与打回</div>
+      <div class="vmo-kpi-sub">合入冲突用原生 send 唤醒原 Worker 在原 worktree 修复</div>
+    </div>
+    <div class="vmo-kpi">
+      <div class="vmo-kpi-val" style="color:var(--vmo-rose)">FIFO</div>
+      <div class="vmo-kpi-label">按父工作区排队</div>
+      <div class="vmo-kpi-sub">同一基准同时只允许一个 PR 合入</div>
+    </div>
+    <div class="vmo-kpi">
+      <div class="vmo-kpi-val" style="color:var(--vmo-purple)">4 Hooks</div>
+      <div class="vmo-kpi-label">Orca 1.10 深度嵌入</div>
+      <div class="vmo-kpi-sub">签出走 scripts.setup，Hook 绑定身份并检查权限</div>
+    </div>
+  </div>
+
+  <div class="vmo-tabs" role="tablist">
+    <button class="vmo-tab active" data-tab="arch" type="button">1. 分层架构与存储统一</button>
+    <button class="vmo-tab" data-tab="tree" type="button">2. 项目结构与数据模型</button>
+    <button class="vmo-tab" data-tab="flows" type="button">3. 核心流程与 PR 打回闭环</button>
+    <button class="vmo-tab" data-tab="ref" type="button">4. CLI、Hooks 与面板预览</button>
+  </div>
+
+  <!-- SECTION 1: Architecture & Storage Uniformity -->
+  <section class="vmo-section active" data-panel="arch">
+    <div class="vmo-card">
+      <div class="vmo-card-title">
+        <span>五层协同与 PR 打回闭环架构图（点击任意模块查看职责）</span>
+        <span class="vmo-tag tag-new">含 dispatchId 绑定与打回回路</span>
+      </div>
+      <p class="vmo-card-desc">Git 仓承载团队静态上下文，本机 AppData 存储承载 Run / Task / Dispatch 关联与 PR 队列，合入失败直接按 dispatchId 唤醒原 Worker。</p>
+      <div class="vmo-svg-wrap">
+        <svg class="vmo-diagram" viewBox="0 0 880 432" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <marker id="aBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/></marker>
+            <marker id="aTeal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#0d9488"/></marker>
+            <marker id="aPurple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#7c3aed"/></marker>
+            <marker id="aAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706"/></marker>
+            <marker id="aRose" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#e11d48"/></marker>
+          </defs>
+
+          <!-- Swimlanes -->
+          <rect x="8" y="8" width="864" height="84" rx="10" fill="color-mix(in srgb, var(--chart-4, #7c3aed) 6%, transparent)" stroke="var(--border, #e2e8f0)"/>
+          <text x="22" y="26" fill="var(--muted-foreground, #5b6475)" font-size="11" font-weight="700">L1 Orca 原生编排与存储层（~/Library/Application Support/orca/orchestration.db）</text>
+
+          <rect x="8" y="104" width="864" height="114" rx="10" fill="color-mix(in srgb, var(--chart-1, #2563eb) 6%, transparent)" stroke="var(--border, #e2e8f0)"/>
+          <text x="22" y="122" fill="var(--muted-foreground, #5b6475)" font-size="11" font-weight="700">L2 vmo 插件、Hooks 与本机运行态存储（VMO_HOME/vmo.db · SQLite WAL）</text>
+
+          <rect x="8" y="230" width="864" height="194" rx="10" fill="color-mix(in srgb, var(--chart-2, #0d9488) 6%, transparent)" stroke="var(--border, #e2e8f0)"/>
+          <text x="22" y="248" fill="var(--muted-foreground, #5b6475)" font-size="11" font-weight="700">L3 磁盘 Git 工作区（仅团队静态配置入 Git · 子仓 worktree 全本机隔离）</text>
+
+          <!-- L1 Nodes -->
+          <g class="arch-node selected" data-node="orca-orch">
+            <rect class="node-box" x="22" y="34" width="265" height="46" rx="8" fill="var(--background, #ffffff)" stroke="#7c3aed" stroke-width="1.6"/>
+            <text x="36" y="54" fill="var(--foreground, #14171f)" font-size="12.5" font-weight="700">Orca 原生 /orchestration</text>
+            <text x="36" y="70" fill="var(--muted-foreground, #5b6475)" font-size="10.5">Run · Task · Dispatch · worker_done · send</text>
+          </g>
+
+          <g class="arch-node" data-node="vmo-skill">
+            <rect class="node-box" x="312" y="34" width="265" height="46" rx="8" fill="var(--background, #ffffff)" stroke="#7c3aed" stroke-width="1.6"/>
+            <text x="326" y="54" fill="var(--foreground, #14171f)" font-size="12.5" font-weight="700">配套 Skill (vmo SKILL.md)</text>
+            <text x="326" y="70" fill="var(--muted-foreground, #5b6475)" font-size="10.5">Coordinator 串行合入与打回 · Worker 提交 PR</text>
+          </g>
+
+          <g class="arch-node" data-node="orca-panel">
+            <rect class="node-box" x="602" y="34" width="254" height="46" rx="8" fill="var(--background, #ffffff)" stroke="#7c3aed" stroke-width="1.6"/>
+            <text x="616" y="54" fill="var(--foreground, #14171f)" font-size="12.5" font-weight="700">Orca 侧栏面板（2 Tabs）</text>
+            <text x="616" y="70" fill="var(--muted-foreground, #5b6475)" font-size="10.5">Workspace 挂载 · Orchestration 与 PR 状态</text>
+          </g>
+
+          <!-- L2 Nodes -->
+          <g class="arch-node" data-node="vmo-hooks">
+            <rect class="node-box" x="22" y="132" width="265" height="72" rx="8" fill="var(--background, #ffffff)" stroke="#2563eb" stroke-width="1.6"/>
+            <text x="36" y="152" fill="var(--foreground, #14171f)" font-size="12.5" font-weight="700">Orca Hooks (src/worker.ts)</text>
+            <text x="36" y="169" fill="var(--muted-foreground, #5b6475)" font-size="10.5">launch / prompt 注入清单并捕获 dispatchId</text>
+            <text x="36" y="185" fill="var(--muted-foreground, #5b6475)" font-size="10.5">tool / save 拦截只读仓 · removed 清理 worktree</text>
+          </g>
+
+          <g class="arch-node" data-node="vmo-state">
+            <rect class="node-box" x="312" y="132" width="265" height="72" rx="8" fill="var(--background, #ffffff)" stroke="#2563eb" stroke-width="1.6"/>
+            <text x="326" y="152" fill="var(--foreground, #14171f)" font-size="12.5" font-weight="700">SQLite vmo.db + vmo setup</text>
+            <text x="326" y="169" fill="var(--muted-foreground, #5b6475)" font-size="10.5">存 assign、worktree↔dispatchId 与 PR 记录</text>
+            <text x="326" y="185" fill="var(--muted-foreground, #5b6475)" font-size="10.5">项目选 wait-for-setup 等待签出</text>
+          </g>
+
+          <g class="arch-node" data-node="vmo-integrate">
+            <rect class="node-box" x="602" y="132" width="254" height="72" rx="8" fill="var(--background, #ffffff)" stroke="#d97706" stroke-width="1.6"/>
+            <text x="616" y="152" fill="var(--foreground, #14171f)" font-size="12.5" font-weight="700">串行合入与打回 (vmo integrate)</text>
+            <text x="616" y="169" fill="var(--muted-foreground, #5b6475)" font-size="10.5">互斥锁 · 全量 Rebase · 冲突全回滚</text>
+            <text x="616" y="185" fill="#e11d48" font-size="10.5" font-weight="700">失败按 dispatchId 打回原 Worker 原地修</text>
+          </g>
+
+          <!-- L3 Nodes -->
+          <g class="arch-node" data-node="public-repo">
+            <rect class="node-box" x="22" y="258" width="265" height="150" rx="8" fill="var(--background, #ffffff)" stroke="#0d9488" stroke-width="1.6"/>
+            <text x="36" y="278" fill="var(--foreground, #14171f)" font-size="12.5" font-weight="700">团队公共 Git 仓（main）</text>
+            <text x="36" y="298" fill="var(--muted-foreground, #5b6475)" font-size="10.5" class="mono">orca.yaml (scripts.setup: vmo setup)</text>
+            <text x="36" y="316" fill="var(--muted-foreground, #5b6475)" font-size="10.5" class="mono">virtual-monorepo/config.json</text>
+            <text x="36" y="334" fill="var(--muted-foreground, #5b6475)" font-size="10.5" class="mono">virtual-monorepo/repos.json</text>
+            <text x="36" y="352" fill="var(--muted-foreground, #5b6475)" font-size="10.5" class="mono">AGENTS.md · docs/wiki · .agents/skills</text>
+            <text x="36" y="376" fill="#0d9488" font-size="10.5" font-weight="700">不含 tasks/*.json · 零运行态污染</text>
+            <text x="36" y="394" fill="var(--muted-foreground, #5b6475)" font-size="10.5">只放团队长期共享静态真源</text>
+          </g>
+
+          <g class="arch-node" data-node="run-wt">
+            <rect class="node-box" x="312" y="258" width="265" height="150" rx="8" fill="var(--background, #ffffff)" stroke="#0d9488" stroke-width="1.6"/>
+            <text x="326" y="278" fill="var(--foreground, #14171f)" font-size="12.5" font-weight="700">Run 基准工作区（父 Worktree）</text>
+            <text x="326" y="296" fill="var(--muted-foreground, #5b6475)" font-size="10.5">Coordinator 所在工作区，对应 Orca Run</text>
+            <rect x="326" y="308" width="236" height="24" rx="5" fill="color-mix(in srgb, var(--chart-2, #0d9488) 12%, transparent)"/>
+            <text x="334" y="324" fill="var(--foreground, #14171f)" font-size="10.5" class="mono">repos/api [write · 集成基线分支]</text>
+            <rect x="326" y="338" width="236" height="24" rx="5" fill="color-mix(in srgb, var(--chart-2, #0d9488) 12%, transparent)"/>
+            <text x="334" y="354" fill="var(--foreground, #14171f)" font-size="10.5" class="mono">repos/web [write · 集成基线分支]</text>
+            <text x="326" y="388" fill="#d97706" font-size="10.5" font-weight="700">串行合入唯一落点（按序接收各 Worker PR）</text>
+          </g>
+
+          <g class="arch-node" data-node="task-wt">
+            <rect class="node-box" x="602" y="258" width="254" height="150" rx="8" fill="var(--background, #ffffff)" stroke="#2563eb" stroke-width="1.6"/>
+            <text x="616" y="278" fill="var(--foreground, #14171f)" font-size="12.5" font-weight="700">Task 隔离工作区（new-child）</text>
+            <text x="616" y="296" fill="#2563eb" font-size="10.5" font-weight="600" class="mono">绑定 dispatch:&lt;id&gt; + task:&lt;id&gt;</text>
+            <rect x="616" y="308" width="226" height="24" rx="5" fill="color-mix(in srgb, var(--chart-1, #2563eb) 12%, transparent)"/>
+            <text x="624" y="324" fill="var(--foreground, #14171f)" font-size="10.5" class="mono">repos/api [write · 独立切片分支]</text>
+            <rect x="616" y="338" width="226" height="24" rx="5" fill="color-mix(in srgb, var(--chart-5, #e11d48) 10%, transparent)"/>
+            <text x="624" y="354" fill="var(--foreground, #14171f)" font-size="10.5" class="mono">repos/idl [read-only · detached]</text>
+            <text x="616" y="388" fill="#e11d48" font-size="10.5" font-weight="600">合入前保留 worktree · 被打回直接原地修</text>
+          </g>
+
+          <!-- Arrows -->
+          <path d="M 154 80 L 154 129" stroke="#7c3aed" stroke-width="1.6" marker-end="url(#aPurple)"/>
+          <path d="M 444 80 L 444 129" stroke="#2563eb" stroke-width="1.6" marker-end="url(#aBlue)"/>
+          <path d="M 287 168 L 309 168" stroke="#2563eb" stroke-width="1.5" marker-end="url(#aBlue)"/>
+          <path d="M 577 168 L 599 168" stroke="#d97706" stroke-width="1.5" marker-end="url(#aAmber)"/>
+          <path d="M 475 204 L 650 255" stroke="#2563eb" stroke-width="1.7" marker-end="url(#aBlue)"/>
+          <path d="M 602 332 L 580 332" stroke="#d97706" stroke-width="2" marker-end="url(#aAmber)"/>
+          <path d="M 730 204 L 730 255" stroke="#e11d48" stroke-width="1.8" stroke-dasharray="5 3" marker-end="url(#aRose)"/>
+          <text x="738" y="226" fill="#e11d48" font-size="10" font-weight="700">打回: send --to dispatch:&lt;id&gt;</text>
+        </svg>
+      </div>
+      <div class="vmo-inspector" id="archInspector"></div>
+    </div>
+
+    <div class="vmo-card">
+      <div class="vmo-card-title">
+        <span>与 Orca 保持一致的存储分层对比</span>
+        <span class="vmo-tag tag-keep">实测本机 Orca 目录</span>
+      </div>
+      <div class="vmo-table-wrap">
+        <table class="vmo-table">
+          <thead>
+            <tr>
+              <th>数据类别</th>
+              <th>Orca 原生存储位置（实测）</th>
+              <th>vmo 对齐存储位置</th>
+              <th>为什么这样分层</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>团队静态配置</strong></td>
+              <td>项目根 <code class="vmo-code-inline">orca.yaml</code></td>
+              <td>项目根 <code class="vmo-code-inline">virtual-monorepo/config.json</code> 与 <code class="vmo-code-inline">repos.json</code></td>
+              <td>需要团队共享、Code Review 与跨机同步，放 Git。</td>
+            </tr>
+            <tr>
+              <td><strong>编排运行态</strong></td>
+              <td><code class="vmo-code-inline">~/Library/Application Support/orca/orchestration.db</code>（Run / Task / Dispatch / Gate / Mail）</td>
+              <td>本机运行态目录（优先 <code class="vmo-code-inline">plugins-data/virtual-monorepo-orchestration/vmo.db</code> 或 <code class="vmo-code-inline">VMO_HOME</code>），存 assign、PR 记录、dispatchId 映射与合入 checkpoint</td>
+              <td>VMO 不读写 Orca 的数据库。两套记录通过 Run、Task 和 Dispatch 标识关联。</td>
+            </tr>
+            <tr>
+              <td><strong>单工作区挂载态</strong></td>
+              <td>Orca 本地 worktree 元数据</td>
+              <td>与运行态按 <code class="vmo-code-inline">worktreePath</code> 索引（不再在 Git 目录散落临时任务文件）</td>
+              <td>删除 worktree 时 <code class="vmo-code-inline">workspace.removed</code> 只回收可安全卸载的挂载。PR 历史保留。</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 2: Project Structure & Data Model -->
+  <section class="vmo-section" data-panel="tree">
+    <div class="vmo-card">
+      <div class="vmo-card-title">
+        <span>SQLite 表与状态变化</span>
+        <span class="vmo-tag tag-keep">本机 · vmo.db</span>
+      </div>
+      <div class="vmo-chip-row" style="margin-bottom:12px">
+        <span class="vmo-chip">CLI 与插件直接访问 SQLite</span>
+        <span class="vmo-chip">每个父工作区独立排序</span>
+        <span class="vmo-chip">Git 操作不占用数据库事务</span>
+      </div>
+      <pre class="vmo-pre mono">assignments   分配与身份   project / parent / child / runId / taskId / dispatchId
+              pending → setting-up → ready → merged → removed
+mounts        本机挂载     root + name → path / src / branch / base / access
+prs           本地 PR      assignment / dispatchId / slices / rejection
+              queued → integrating → merged
+              审查、冲突或验证失败 → rejected → 修复后重新排队
+integrations  断点         parent → pr / plans（各仓 before、after 和阶段）
+locks         互斥         key → pid
+
+先在临时 worktree 签出所有候选版本和只读依赖，验证通过后逐仓推进。
+父工作区有未提交改动时保留队首。中断后用 vmo integrate --status 查看断点。
+核对父仓 HEAD 后再执行 vmo integrate --abort，撤回本次推进并重新排队。</pre>
+    </div>
+
+    <div class="vmo-grid-2">
+      <div class="vmo-card">
+        <div class="vmo-card-title"><span>插件仓库结构（virtual-mono-repo-orchestration/）</span></div>
+        <div class="vmo-filters" id="treeFilters">
+          <button class="vmo-filter-btn active" data-filter="all" type="button">全部</button>
+          <button class="vmo-filter-btn" data-filter="keep" type="button">保留演进</button>
+          <button class="vmo-filter-btn" data-filter="new" type="button">新增核心</button>
+          <button class="vmo-filter-btn" data-filter="delete" type="button">直接删除</button>
+        </div>
+        <div class="vmo-tree" id="pluginTree"></div>
+      </div>
+
+      <div style="display:flex;flex-direction:column;gap:12px;">
+        <div class="vmo-card">
+          <div class="vmo-card-title">
+            <span>团队公共 Git 仓结构（零任务运行态文件）</span>
+            <span class="vmo-tag tag-keep">纯静态配置</span>
+          </div>
+          <div class="vmo-tree" id="teamTree"></div>
+        </div>
+        <div class="vmo-inspector" id="fileInspector" style="margin-top:0;"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 3: Core Flows with PR Reject/Bounce-Back -->
+  <section class="vmo-section" data-panel="flows">
+    <div class="vmo-card">
+      <div class="vmo-card-title">
+        <span>四条核心流程交互推演（重点看流程 C 的 PR 归属与打回闭环）</span>
+        <span class="vmo-tag tag-new">点击节点或卡片切换步骤</span>
+      </div>
+      <div class="vmo-flow-tabs" id="flowTabs">
+        <button class="vmo-flow-btn active" data-flow="integrate" type="button">C. PR 提交、串行合入与打回原 Worker</button>
+        <button class="vmo-flow-btn" data-flow="dispatch" type="button">A. 派工、同步签出与 dispatchId 绑定</button>
+        <button class="vmo-flow-btn" data-flow="guard" type="button">B. 读写护栏与 worktree 回收</button>
+        <button class="vmo-flow-btn" data-flow="lifecycle" type="button">D. 团队仓端到端协作</button>
+      </div>
+
+      <div id="flowPrioritySlot" style="margin-top:10px;"></div>
+      <div class="vmo-svg-wrap" style="margin-top:10px;" id="flowSvgWrap"></div>
+      <div class="vmo-steps-grid" id="flowSteps"></div>
+
+      <div class="vmo-step-controls">
+        <span id="flowStepStatus" style="font-size:12px;color:var(--muted-foreground,#5b6475);font-weight:600;"></span>
+        <div style="display:flex;gap:6px;">
+          <button class="vmo-btn" id="stepPrev" type="button">上一步</button>
+          <button class="vmo-btn" id="stepNext" type="button">下一步</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- SECTION 4: CLI, Hooks & Panel Mockup -->
+  <section class="vmo-section" data-panel="ref">
+    <div class="vmo-card">
+      <div class="vmo-card-title">
+        <span>精简 CLI 命令面（移除 --file，新增 PR 归属查询与打回信息）</span>
+        <input class="vmo-search" id="cliSearch" type="search" placeholder="筛选命令（如 pr、assign、integrate）">
+      </div>
+      <div class="vmo-table-wrap">
+        <table class="vmo-table" id="cliTable">
+          <thead>
+            <tr>
+              <th>分组</th>
+              <th>命令</th>
+              <th>作用与行为</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="vmo-grid-2">
+      <div class="vmo-card">
+        <div class="vmo-card-title">
+          <span>Orca 1.10 Hooks 与身份自动捕获</span>
+          <span class="vmo-tag tag-amber">2 秒同步超时边界</span>
+        </div>
+        <div class="vmo-table-wrap">
+          <table class="vmo-table">
+            <thead>
+              <tr>
+                <th>Hook / Event</th>
+                <th>形态</th>
+                <th>vmo 行为</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code class="vmo-code-inline">agent.launch.before</code></td>
+                <td>同步 2s</td>
+                <td>注入 <code class="vmo-code-inline">VMO_WORKSPACE_ROOT</code>、<code class="vmo-code-inline">VMO_WRITE_REPOS</code>、<code class="vmo-code-inline">VMO_READONLY_REPOS</code> 与 <code class="vmo-code-inline">~/.local/bin</code>。</td>
+              </tr>
+              <tr>
+                <td><code class="vmo-code-inline">agent.prompt.before</code></td>
+                <td>同步 2s</td>
+                <td>拦截 <code class="vmo-code-inline">inputKind === "orchestration"</code>，从 Orca 派工导语解析并落盘 <code class="vmo-code-inline">worktree ↔ runId / taskId / dispatchId</code> 绑定，同时把真实挂载清单注入 Worker Prompt。</td>
+              </tr>
+              <tr>
+                <td><code class="vmo-code-inline">agent.tool.before</code></td>
+                <td>同步 2s</td>
+                <td>写入目标落在 <code class="vmo-code-inline">read-only</code> 子仓时返回 <code class="vmo-code-inline">{ deny }</code>（Claude Code 实时阻断，其他 Agent 可能仅上报。提交和合入会复查只读仓）。</td>
+              </tr>
+              <tr>
+                <td><code class="vmo-code-inline">editor.save.before</code></td>
+                <td>同步 2s</td>
+                <td>人工在 Orca 编辑器显式保存只读子仓文件时拒绝保存。</td>
+              </tr>
+              <tr>
+                <td><code class="vmo-code-inline">workspace.removed</code></td>
+                <td>异步事件</td>
+                <td>删除子 worktree 后自动卸载底层干净子仓 worktree 并清理本机状态记录。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="vmo-card">
+        <div class="vmo-card-title">
+          <span>精简 Orca Panel 交互预览（2 Tabs）</span>
+          <span class="vmo-tag tag-keep">展示 PR 来源 dispatchId</span>
+        </div>
+        <div class="vmo-mockup">
+          <div class="vmo-mock-header">
+            <div style="display:flex;align-items:center;gap:6px;">
+              <strong style="font-size:12.5px;">Virtual Monorepo</strong>
+              <span class="vmo-tag tag-new mono" id="mockBranchBadge">run/1214</span>
+            </div>
+            <div class="vmo-mock-pills">
+              <button class="vmo-mock-pill active" data-mock="orch" type="button">Orchestration &amp; PR</button>
+              <button class="vmo-mock-pill" data-mock="ws" type="button">Workspace</button>
+              <button class="vmo-mock-pill" data-mock="main" type="button">main 目录</button>
+            </div>
+          </div>
+          <div id="mockBody" class="vmo-mock-list"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</div>
+
+<script>
+(function () {
+  const root = document.getElementById('vmoRoot');
+  const modeTabbed = document.getElementById('modeTabbed');
+  const modeAll = document.getElementById('modeAll');
+  modeTabbed.addEventListener('click', () => {
+    root.classList.remove('show-all');
+    modeTabbed.classList.add('active');
+    modeAll.classList.remove('active');
+  });
+  modeAll.addEventListener('click', () => {
+    root.classList.add('show-all');
+    modeAll.classList.add('active');
+    modeTabbed.classList.remove('active');
+  });
+
+  const tabs = document.querySelectorAll('.vmo-tab');
+  const panels = document.querySelectorAll('.vmo-section');
+  tabs.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      tabs.forEach((b) => b.classList.remove('active'));
+      panels.forEach((p) => p.classList.remove('active'));
+      btn.classList.add('active');
+      document.querySelector('[data-panel="' + btn.dataset.tab + '"]').classList.add('active');
+    });
+  });
+
+  const archData = {
+    'orca-orch': {
+      title: 'Orca 原生 /orchestration 与 orchestration.db',
+      badge: '唯一编排与通信主干',
+      desc: '所有 Run、Task、Dispatch、Gate 与消息信封均由 Orca 持久化在 ~/Library/Application Support/orca/orchestration.db。Worker 完成发出的 worker_done 自带 dispatch:<id>，Coordinator 用 orca orchestration send --to dispatch:<id> 可向原 Worker 发回修复要求，实际投递以 Orca 回执为准。',
+      chips: ['orchestration.db', 'worker_done 自带 dispatchId', 'send --to dispatch:<id> 定向联系 Worker']
+    },
+    'vmo-skill': {
+      title: '配套 Skill（vmo SKILL.md）',
+      badge: '与 /orchestration 搭档',
+      desc: '约束 Worker 提交干净切片与 vmo pr submit，约束 Coordinator 依据 PR 队列中的 dispatchId 按序执行 vmo integrate，并在冲突或校验失败时携带结构化冲突报告原路打回。',
+      chips: ['Worker 提交 PR 摘要', 'Coordinator 串行合入', '冲突原路打回原 Worker']
+    },
+    'orca-panel': {
+      title: '精简 Orca Panel（2 Tabs）',
+      badge: 'Workspace + Orchestration',
+      desc: 'Workspace 管理目录与当前挂载；Orchestration 展示各 Task worktree 对应的 dispatchId、待合入 PR 队列、冲突原因与工作区状态。',
+      chips: ['PR 状态徽标', 'dispatchId 来源追踪', '零后台 Daemon 依赖']
+    },
+    'vmo-hooks': {
+      title: 'Orca 1.10 Plugin Hooks（src/hooks.ts）',
+      badge: '自动绑定 dispatchId',
+      desc: 'agent.prompt.before 拦截 inputKind === "orchestration" 时，既向 Worker 注入真实子仓挂载清单，也顺手捕获 Orca 派工导语里的 runId / taskId / dispatchId 写入本机状态。未捕获时，使用派工回执执行 vmo bind。',
+      chips: ['agent.launch.before', 'agent.prompt.before (绑定身份)', 'agent.tool.before', 'editor.save.before', 'workspace.removed']
+    },
+    'vmo-state': {
+      title: 'SQLite vmo.db + vmo setup',
+      badge: '仿照 Orca AppData 分层',
+      desc: '彻底取消 Git 内的 tasks/*.json。本机 AppData 存储统一保存 assign 分配表、worktree 与 dispatchId 绑定、PR 切片清单和合入 checkpoint。orca.yaml 的 scripts.setup 运行 vmo setup。选择 wait-for-setup 可等待完成后再派工。',
+      chips: ['plugins-data / VMO_HOME', '零任务文件进 Git', 'scripts.setup: vmo setup']
+    },
+    'vmo-integrate': {
+      title: '串行合入与打回引擎（lib/integrate.mjs）',
+      badge: '冲突即打回原 Worker',
+      desc: '父工作区加互斥锁，先将 PR 中全部 write 切片 rebase 到最新父基线。任一子仓冲突即丢弃私有候选工作树，把冲突文件与绑定的 dispatchId 写入 rejection 记录并给出原生 send 打回命令，原 Worker 在未删的 worktree 内原地修复后再报 worker_done。',
+      chips: ['全量 rebase 先行', 'rebase --abort 零污染', '按 dispatchId 打回', '合入成功再 --cleanup']
+    },
+    'public-repo': {
+      title: '团队公共 Git 仓（main）',
+      badge: '纯静态团队真源',
+      desc: '只保留 orca.yaml、virtual-monorepo/config.json、virtual-monorepo/repos.json、AGENTS.md、Wiki 与 Skills。没有任何按 Task 生成的临时 JSON。',
+      chips: ['config.json', 'repos.json', 'orca.yaml', '零运行态脏文件']
+    },
+    'run-wt': {
+      title: 'Run 基准工作区（父 Worktree）',
+      badge: '集成基线',
+      desc: 'Coordinator 所在工作区，挂载本次 Run 涉及的基准业务分支，作为串行 vmo integrate 的唯一目标。',
+      chips: ['无 release 硬编码', '持有合入互斥锁', '按序落盘']
+    },
+    'task-wt': {
+      title: 'Task 隔离工作区（new-child）',
+      badge: '合入前保留以便打回修复',
+      desc: 'Orca 结束 Worker 终端时不会删除子 worktree。因此 PR 被打回时，send --to dispatch:<id> 可以联系原 Worker，保留全部切片提交与上下文；仅在 vmo integrate --cleanup 成功后才卸载回收。',
+      chips: ['绑定 dispatch:<id>', '打回原地修复', '合入后再回收']
+    }
+  };
+
+  function renderArchInspector(key) {
+    const d = archData[key];
+    document.querySelectorAll('.arch-node').forEach((el) => el.classList.toggle('selected', el.dataset.node === key));
+    document.getElementById('archInspector').innerHTML =
+      '<h4><span>' + d.title + '</span><span class="vmo-tag tag-new">' + d.badge + '</span></h4>' +
+      '<p>' + d.desc + '</p>' +
+      '<div class="vmo-chip-row">' + d.chips.map((c) => '<span class="vmo-chip mono">' + c + '</span>').join('') + '</div>';
+  }
+  document.querySelectorAll('.arch-node').forEach((el) => el.addEventListener('click', () => renderArchInspector(el.dataset.node)));
+  renderArchInspector('orca-orch');
+
+  const pluginFiles = [
+    { group: '清单与入口', path: 'orca-plugin.json', status: 'keep', tag: '演进', desc: 'ID 改为 virtual-monorepo-orchestration，声明 4 个同步 Hook 与 workspace.removed 事件，使用独立的 SQLite 数据库。' },
+    { group: '清单与入口', path: 'bin/virtual-monorepo-orchestration.mjs', status: 'new', tag: '重命名', desc: '暴露 virtual-monorepo-orchestration 与短别名 vmo，零外部运行时依赖。' },
+
+    { group: '核心引擎 (lib/)', path: 'lib/runtime.mjs', status: 'new', tag: '新增', desc: '纯本机存储（无 --file 写 Git）。管理 Task 挂载分配、worktree↔dispatchId 绑定与本地 PR 队列状态。' },
+    { group: '核心引擎 (lib/)', path: 'lib/db.mjs', status: 'new', tag: '新增', desc: '维护 vmo.db 的表结构、唯一索引、SQLite 事务和进程互斥。' },
+    { group: '核心引擎 (lib/)', path: 'lib/integrate.mjs', status: 'new', tag: '新增', desc: '串行合入引擎。全量 rebase、冲突全回滚，并自动关联绑定 dispatchId 输出结构化打回载荷与原生 send 命令。' },
+    { group: '核心引擎 (lib/)', path: 'lib/mounts.mjs', status: 'keep', tag: '保留', desc: '子仓 worktree 挂载、源仓定位、权限切换与安全卸载。' },
+    { group: '核心引擎 (lib/)', path: 'lib/workspace.mjs', status: 'keep', tag: '保留', desc: 'Git 工作区探测与 virtual-monorepo/ 目录解析，去掉 release/subtask 耦合。' },
+    { group: '核心引擎 (lib/)', path: 'lib/pr.mjs', status: 'keep', tag: '保留', desc: '处理 PR 提交、顺序校验、打回和合入检查点。' },
+    { group: '核心引擎 (lib/)', path: 'lib/local.mjs & knowledge.mjs & install.mjs', status: 'keep', tag: '保留', desc: '安全 Git 执行器、公共上下文查询、CLI 与 Skill 安装器。' },
+    { group: '核心引擎 (lib/)', path: 'lib/cli.mjs', status: 'keep', tag: '精简', desc: '精简命令面，本机运行态目录统一指向 AppData / VMO_HOME，删除 Socket 逻辑。' },
+
+    { group: '已删除的 M1 后台模块', path: 'lib/server.mjs · store.mjs · queue.mjs', status: 'delete', tag: '删除', desc: '删除常驻 HTTP/SSE 服务、SQLite 队列与泳道租约。' },
+    { group: '已删除的 M1 后台模块', path: 'lib/views.mjs · client.mjs · observe.mjs', status: 'delete', tag: '删除', desc: '删除后台快照视图、Daemon 客户端与部署观测器。' },
+
+    { group: 'Orca 插件运行时与 Skill', path: 'src/worker.ts', status: 'keep', tag: '重构', desc: '移除内置 Daemon；注册 4 个 Hooks + workspace.removed；在 prompt.before 自动绑定 dispatchId。' },
+    { group: 'Orca 插件运行时与 Skill', path: 'src/panel.tsx', status: 'keep', tag: '瘦身', desc: '精简为 Workspace 与 Orchestration 两个双语 Tab，新增 PR 来源 dispatchId 与打回状态展示。' },
+    { group: 'Orca 插件运行时与 Skill', path: 'skills/virtual-monorepo-orchestration/SKILL.md', status: 'new', tag: '重写', desc: '规范 Coordinator 派工、PR 串行合入、冲突打回原 Worker 及 Worker 交付格式。' }
+  ];
+
+  const teamFiles = [
+    { group: 'Git 仓内文件（纯团队静态共享）', path: 'orca.yaml', status: 'keep', tag: '配置', desc: '配置 scripts.setup: "vmo setup"，新建子 worktree 时同步签出子仓。' },
+    { group: 'Git 仓内文件（纯团队静态共享）', path: 'virtual-monorepo/config.json', status: 'new', tag: '配置', desc: '配置 sourceRoots、sourceMapFiles、reposDir、sources 与可选 verifyCommand。' },
+    { group: 'Git 仓内文件（纯团队静态共享）', path: 'virtual-monorepo/repos.json', status: 'new', tag: '目录', desc: '全量业务仓目录（名称、源仓标识、默认基线分支与默认访问模式）。' },
+    { group: 'Git 仓内文件（纯团队静态共享）', path: 'AGENTS.md · docs/ · .agents/skills/', status: 'keep', tag: '上下文', desc: '团队规范、领域 Wiki 与业务技能。' },
+    { group: '明确不再放进 Git 仓', path: 'virtual-monorepo/tasks/*.json', status: 'delete', tag: '取消', desc: '仿照 Orca orchestration.db，全部迁入本机运行态存储，彻底避免污染 Git 历史。' },
+    { group: '本机运行态（Git 忽略 / AppData）', path: 'repos/<name>/ (子仓 Git worktree)', status: 'keep', tag: 'Worktree', desc: '按需签出的业务子仓。合入成功后随 --cleanup 或 workspace.removed 自动卸载。' },
+    { group: '本机运行态（Git 忽略 / AppData）', path: 'plugins-data/virtual-monorepo-orchestration/vmo.db', status: 'new', tag: '本机态', desc: '存放 assign 分配、worktree↔dispatchId 映射、PR 队列与合入 checkpoint，与 Orca orchestration.db 同层。' }
+  ];
+
+  function tagClass(status, tag) {
+    if (status === 'delete') return 'tag-delete';
+    if (tag === '重命名' || tag === '重写') return 'tag-rename';
+    if (status === 'new') return 'tag-new';
+    return 'tag-keep';
+  }
+
+  function renderTree(id, items, prefix) {
+    let html = '', last = '';
+    items.forEach((it, idx) => {
+      if (it.group !== last) { html += '<div class="vmo-tree-group">' + it.group + '</div>'; last = it.group; }
+      html += '<div class="vmo-file-row status-' + it.status + '" data-status="' + it.status + '" data-tree="' + prefix + '" data-idx="' + idx + '">' +
+        '<span class="vmo-file-path mono">' + it.path + '</span>' +
+        '<span class="vmo-tag ' + tagClass(it.status, it.tag) + '">' + it.tag + '</span></div>';
+    });
+    document.getElementById(id).innerHTML = html;
+  }
+  renderTree('pluginTree', pluginFiles, 'plugin');
+  renderTree('teamTree', teamFiles, 'team');
+
+  function showFileDetail(tree, idx) {
+    const it = tree === 'plugin' ? pluginFiles[idx] : teamFiles[idx];
+    document.querySelectorAll('.vmo-file-row').forEach((r) => r.classList.toggle('selected', r.dataset.tree === tree && Number(r.dataset.idx) === idx));
+    document.getElementById('fileInspector').innerHTML =
+      '<h4><span class="mono">' + it.path + '</span><span class="vmo-tag ' + tagClass(it.status, it.tag) + '">' + it.tag + '</span></h4><p>' + it.desc + '</p>';
+  }
+  document.querySelectorAll('.vmo-file-row').forEach((r) => r.addEventListener('click', () => showFileDetail(r.dataset.tree, Number(r.dataset.idx))));
+  showFileDetail('plugin', 2);
+
+  document.querySelectorAll('#treeFilters .vmo-filter-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#treeFilters .vmo-filter-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      const f = btn.dataset.filter;
+      document.querySelectorAll('#pluginTree .vmo-file-row').forEach((r) => r.classList.toggle('hidden', f !== 'all' && r.dataset.status !== f));
+    });
+  });
+
+  // SECTION 3: Flows
+  const flows = {
+    integrate: {
+      priority: 'PR 归属与打回闭环： <span class="vmo-prio-step" style="background:var(--vmo-blue-soft);color:var(--vmo-blue)">Worker 带 dispatchId 提 PR</span> <strong>→</strong> <span class="vmo-prio-step" style="background:var(--vmo-amber-soft);color:var(--vmo-amber)">Coordinator 串行 integrate</span> <strong>→</strong> <span class="vmo-prio-step" style="background:var(--vmo-rose-soft);color:var(--vmo-rose)">冲突回滚并 send 打回原 Worker</span> <strong>→</strong> <span class="vmo-prio-step" style="background:var(--vmo-teal-soft);color:var(--vmo-teal)">原地修完再合入并 cleanup</span>',
+      nodes: [
+        { id: 'n1', x: 16,  y: 34, w: 148, title: '1. Worker 提 PR', sub: 'vmo pr submit + worker_done' },
+        { id: 'n2', x: 186, y: 34, w: 158, title: '2. 串行 Rebase 预检', sub: '加互斥锁 · 全仓 rebase' },
+        { id: 'n3', x: 366, y: 34, w: 158, title: '3. 冲突回滚 + 打回', sub: 'abort + send dispatch:<id>', reject: true },
+        { id: 'n4', x: 546, y: 34, w: 148, title: '4. 原 Worker 重开修复', sub: '同一 worktree 就地解冲突' },
+        { id: 'n5', x: 716, y: 34, w: 148, title: '5. 推进基线与回收', sub: 'squash/ff + --cleanup' }
+      ],
+      steps: [
+        { title: 'Worker 提交带身份的 PR', body: 'Worker 完成各 write 仓提交后运行 vmo pr submit（记录切片 branch/head 与绑定好的 dispatchId），再以原生 worker_done 汇报 Coordinator（信封本身也带 from: dispatch:<id>）。' },
+        { title: 'Coordinator 串行执行 vmo integrate', body: 'Coordinator 在父 Run 工作区按序合入。先加原子互斥锁、检查全部 write 仓干净，再把所有 write 切片依次 rebase 到父基线最新提交。' },
+        { title: '失败即全回滚并查出原 Worker 打回', body: '若任一子仓冲突或 verifyCommand 失败，丢弃私有候选工作树（基准分支零移动），写入 rejection 详情并输出绑定该 PR 的原生命令：orca orchestration send --to dispatch:<id> --subject "PR 打回" --body "<冲突文件/失败日志>"。', reject: true },
+        { title: '联系原 Worker 原地修复', body: 'Coordinator 核对 dispatch:<id> 后执行 send，并检查投递回执。由于合入前未删除 worktree，所有切片提交与上下文完好，Worker 拉基线解冲突后再次 worker_done。' },
+        { title: '复验通过后推进基线并清理', body: 'Coordinator 重跑 vmo integrate <child> --cleanup，先校验候选工作树，再推进各仓基准分支（默认压缩提交，--no-squash 保留提交历史），最后卸载子仓 worktree 并关闭 PR。' }
+      ]
+    },
+    dispatch: {
+      priority: '挂载声明优先级（零 Git 临时文件）： <span class="vmo-prio-step" style="background:var(--vmo-blue-soft);color:var(--vmo-blue)">1. 本机分配表（vmo assign）</span> <strong>&gt;</strong> <span class="vmo-prio-step" style="background:var(--vmo-teal-soft);color:var(--vmo-teal)">2. 目录默认（virtual-monorepo/repos.json）</span>',
+      nodes: [
+        { id: 'n1', x: 16,  y: 34, w: 148, title: '1. vmo assign', sub: '写入本机 AppData 状态' },
+        { id: 'n2', x: 186, y: 34, w: 158, title: '2. worker-start', sub: 'Orca 建 new-child' },
+        { id: 'n3', x: 366, y: 34, w: 158, title: '3. scripts.setup', sub: '同步跑 vmo setup' },
+        { id: 'n4', x: 546, y: 34, w: 148, title: '4. Hook 绑定身份', sub: '捕获 dispatchId + 注入清单' },
+        { id: 'n5', x: 716, y: 34, w: 148, title: '5. Worker 开发', sub: '虚拟 Monorepo 端到端交付' }
+      ],
+      steps: [
+        { title: 'Coordinator 写本机分配表', body: '运行 vmo assign auth-fix --write api,web --read idl。状态只写本机存储，与 Orca orchestration.db 分层一致，零 Git 脏文件。' },
+        { title: '原生命令派生子 Worktree', body: '调用原生 orca orchestration worker-start --task T1 --worktree new-child --name auth-fix。' },
+        { title: 'scripts.setup 同步签出子仓', body: 'Orca 在 wait-for-setup 模式下等待 orca.yaml 的 scripts.setup 执行 vmo setup，一次性切出全部 write 独立分支与 read-only detached 子仓。' },
+        { title: 'prompt.before 捕获 dispatchId 并注入清单', body: 'Orca 派工导语含 Task ID 与 Dispatch ID。agent.prompt.before 截获后落盘 worktree↔dispatchId 映射，并把真实子仓路径与读写权限拼进 Prompt。' },
+        { title: 'Worker 直接编码并提交 PR', body: 'Worker 无需手动寻仓，在单个虚拟 Monorepo 完成跨仓修改与测试，最后提交本地 PR 并回报 worker_done。' }
+      ]
+    },
+    guard: {
+      priority: '纵深防御分层： <span class="vmo-prio-step" style="background:var(--vmo-blue-soft);color:var(--vmo-blue)">Prompt 边界声明</span> <strong>+</strong> <span class="vmo-prio-step" style="background:var(--vmo-rose-soft);color:var(--vmo-rose)">tool.before / save.before 拦截</span> <strong>+</strong> <span class="vmo-prio-step" style="background:var(--vmo-amber-soft);color:var(--vmo-amber)">integrate 洁净校验</span> <strong>+</strong> <span class="vmo-prio-step" style="background:var(--vmo-teal-soft);color:var(--vmo-teal)">removed 自动回收</span>',
+      nodes: [
+        { id: 'n1', x: 24,  y: 34, w: 185, title: '1. 尝试写只读仓', sub: '路径位于 repos/idl' },
+        { id: 'n2', x: 238, y: 34, w: 195, title: '2. agent.tool.before', sub: 'Claude Code 实时 deny' },
+        { id: 'n3', x: 462, y: 34, w: 195, title: '3. editor.save.before', sub: '人工显式保存同样 deny' },
+        { id: 'n4', x: 686, y: 34, w: 170, title: '4. workspace.removed', sub: '删工作区自动卸载子仓' }
+      ],
+      steps: [
+        { title: '只读子仓边界明确', body: '本机状态标记 read-only，Git 侧使用 detached HEAD，Hook 注入清单同步声明禁止写入。' },
+        { title: 'agent.tool.before 实时阻断', body: '写入目标指向只读仓时返回 { deny }。Claude Code 会等待并阻止该工具调用，其他 Agent 可能仅上报，提交和合入时还会检查 Git 状态。' },
+        { title: 'editor.save.before 防止误改', body: '人工在 Orca 编辑器显式保存只读仓文件时直接拦截，避免污染只读切片。' },
+        { title: 'workspace.removed 自动清理', body: '合入完成后删除子 worktree 时，自动卸载底下干净的子仓 git worktree 并关闭分配。保留 PR 历史。' }
+      ]
+    },
+    lifecycle: {
+      priority: '日常协作节奏： <span class="vmo-prio-step" style="background:var(--vmo-teal-soft);color:var(--vmo-teal)">main 管静态目录</span> <strong>→</strong> <span class="vmo-prio-step" style="background:var(--vmo-purple-soft);color:var(--vmo-purple)">建 Run 工作区</span> <strong>→</strong> <span class="vmo-prio-step" style="background:var(--vmo-blue-soft);color:var(--vmo-blue)">并行派工提 PR</span> <strong>→</strong> <span class="vmo-prio-step" style="background:var(--vmo-amber-soft);color:var(--vmo-amber)">按序 integrate / 打回</span>',
+      nodes: [
+        { id: 'n1', x: 24,  y: 34, w: 185, title: '1. main 公共仓底座', sub: '管 config.json 与 repos.json' },
+        { id: 'n2', x: 238, y: 34, w: 195, title: '2. 建 Run 工作区', sub: 'Orca 新建工作分支' },
+        { id: 'n3', x: 462, y: 34, w: 195, title: '3. 并行派工与提 PR', sub: 'assign + worker-start' },
+        { id: 'n4', x: 686, y: 34, w: 170, title: '4. 有序合入或打回', sub: 'Review + integrate / send' }
+      ],
+      steps: [
+        { title: '在 main 维护公共静态目录', body: '团队公共 Git 仓只放 config.json、repos.json、orca.yaml、Wiki 与 Skills，不存运行态文件。' },
+        { title: '建 Run 工作区承载集成基线', body: '从 main 派生工作分支，挂载本次协作目标的基准业务分支。' },
+        { title: '并行拆 Task 并自动绑定 dispatchId', body: 'Coordinator 评估热点后用 vmo assign + 原生 worker-start 并行派出 Worker，完工各自提交本地 PR。' },
+        { title: '按序合入、冲突打回、最终统一推 MR', body: '跨模型 Review 后按依赖顺序 vmo integrate；冲突即按 dispatchId 打回原 Worker 原地修完再合，最终各仓基线统一推送发远端 MR/PR。' }
+      ]
+    }
+  };
+
+  let currentFlowKey = 'integrate';
+  let currentStepIdx = 0;
+
+  function renderFlow() {
+    const f = flows[currentFlowKey];
+    document.getElementById('flowPrioritySlot').innerHTML = '<div class="vmo-priority-bar">' + f.priority + '</div>';
+    const nodes = f.nodes;
+    let svg = '<svg class="vmo-diagram" viewBox="0 0 880 124" fill="none" xmlns="http://www.w3.org/2000/svg">';
+    svg += '<defs><marker id="fArr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#2563eb"/></marker>' +
+           '<marker id="fArrRose" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#e11d48"/></marker>' +
+           '<marker id="fArrMuted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 1 L10 5 L0 9 z" fill="#94a3b8"/></marker></defs>';
+    for (let i = 0; i < nodes.length - 1; i++) {
+      const a = nodes[i], b = nodes[i + 1];
+      const activeEdge = i < currentStepIdx;
+      const isRej = a.reject && activeEdge;
+      const stroke = isRej ? '#e11d48' : activeEdge ? '#2563eb' : '#94a3b8';
+      const marker = isRej ? 'url(#fArrRose)' : activeEdge ? 'url(#fArr)' : 'url(#fArrMuted)';
+      svg += '<line x1="' + (a.x + a.w + 2) + '" y1="66" x2="' + (b.x - 4) + '" y2="66" stroke="' + stroke + '" stroke-width="' + (activeEdge ? '2.2' : '1.5') + '" marker-end="' + marker + '"/>';
+    }
+    nodes.forEach((n, i) => {
+      const isActive = i === currentStepIdx;
+      const isDone = i < currentStepIdx;
+      const stroke = isActive ? (n.reject ? '#e11d48' : '#2563eb') : isDone ? '#0d9488' : 'var(--border, #cbd5e1)';
+      const fill = isActive ? (n.reject ? 'color-mix(in srgb, var(--chart-5, #e11d48) 12%, var(--background, #ffffff))' : 'color-mix(in srgb, var(--chart-1, #2563eb) 12%, var(--background, #ffffff))') : 'var(--background, #ffffff)';
+      svg += '<g class="arch-node" data-step="' + i + '">' +
+        '<rect class="node-box" x="' + n.x + '" y="' + n.y + '" width="' + n.w + '" height="64" rx="9" fill="' + fill + '" stroke="' + stroke + '" stroke-width="' + (isActive ? '2.4' : '1.5') + '"/>' +
+        '<text x="' + (n.x + 12) + '" y="' + (n.y + 27) + '" fill="var(--foreground, #14171f)" font-size="12" font-weight="700">' + n.title + '</text>' +
+        '<text x="' + (n.x + 12) + '" y="' + (n.y + 46) + '" fill="var(--muted-foreground, #5b6475)" font-size="10.5">' + n.sub + '</text></g>';
+    });
+    svg += '</svg>';
+    document.getElementById('flowSvgWrap').innerHTML = svg;
+    document.querySelectorAll('#flowSvgWrap [data-step]').forEach((el) => el.addEventListener('click', () => { currentStepIdx = Number(el.dataset.step); renderFlow(); }));
+
+    document.getElementById('flowSteps').innerHTML = f.steps.map((s, i) =>
+      '<div class="vmo-step-card ' + (s.reject ? 'branch-reject ' : '') + (i === currentStepIdx ? 'active' : '') + '" data-step-card="' + i + '">' +
+        '<div class="vmo-step-title"><span class="vmo-step-num">' + (i + 1) + '</span>' + s.title + '</div>' +
+        '<div class="vmo-step-body">' + s.body + '</div></div>'
+    ).join('');
+    document.querySelectorAll('[data-step-card]').forEach((el) => el.addEventListener('click', () => { currentStepIdx = Number(el.dataset.stepCard); renderFlow(); }));
+
+    document.getElementById('flowStepStatus').textContent = '当前步骤 ' + (currentStepIdx + 1) + ' / ' + f.steps.length;
+    document.getElementById('stepPrev').disabled = currentStepIdx === 0;
+    document.getElementById('stepNext').disabled = currentStepIdx === f.steps.length - 1;
+  }
+
+  document.querySelectorAll('#flowTabs .vmo-flow-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#flowTabs .vmo-flow-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      currentFlowKey = btn.dataset.flow;
+      currentStepIdx = 0;
+      renderFlow();
+    });
+  });
+  document.getElementById('stepPrev').addEventListener('click', () => { if (currentStepIdx > 0) { currentStepIdx--; renderFlow(); } });
+  document.getElementById('stepNext').addEventListener('click', () => { if (currentStepIdx < flows[currentFlowKey].steps.length - 1) { currentStepIdx++; renderFlow(); } });
+  renderFlow();
+
+  const cliRows = [
+    { group: '工作区与目录', cmd: 'vmo init [--name <name>] [--with-orca-setup]', desc: '在团队 Git 根初始化 virtual-monorepo/（仅 config.json 与 repos.json），可选写入 orca.yaml。' },
+    { group: '工作区与目录', cmd: 'vmo workspace [--json]', desc: '查看当前工作区、已挂载子仓、绑定的 dispatchId ，队列见 vmo pr list。' },
+    { group: '工作区与目录', cmd: 'vmo repo list | add | edit | rm | mount | unmount | access | toggle', desc: 'main 管理全量目录；工作分支按需挂载子仓与切换 write/read-only。' },
+    { group: '工作区与目录', cmd: 'vmo context [overview|skills|maps|docs|query <q>]', desc: '查询公共 Git 仓托管的 Wiki、技能与文档索引。' },
+    { group: 'Task 签出', cmd: 'vmo assign <task> --write a,b --read c [--base <ref>] [--run <id>] [--task-id <id>]', desc: '纯本机存储声明挂载集（不再提供 --file 写 Git）。' },
+    { group: 'Task 签出', cmd: 'vmo assign list | rm <task>', desc: '查看或清理本机运行态里的 Task 分配记录。' },
+    { group: 'Task 签出', cmd: 'vmo setup', desc: '由 orca.yaml scripts.setup 同步触发，按本机分配表签出子仓 worktree。' },
+    { group: 'Task 签出', cmd: 'vmo bind --task ID --dispatch ID [--run ID]', desc: '终端 Hook 未捕获身份时，用原生回执绑定当前子工作树。' },
+    { group: 'PR 与有序合入', cmd: 'vmo pr reject NAME --reason TEXT', desc: '打回队首 PR，输出建议的 send 命令，由 Coordinator 确认后发送。' },
+    { group: 'PR 与有序合入', cmd: 'vmo pr submit [--summary <text>] [--json]', desc: 'Worker 在子 worktree 校验 write 仓干净并登记本地 PR（自动附带绑定的 dispatchId、taskId 与各仓 HEAD）。' },
+    { group: 'PR 与有序合入', cmd: 'vmo pr list [--json]', desc: 'Coordinator 查看当前 Run 下所有待合入 / 已打回 / 已合入 PR 及其来源 dispatchId。' },
+    { group: 'PR 与有序合入', cmd: 'vmo integrate <child> [--dry-run] [--no-squash] [--skip-checks] [--cleanup]', desc: '串行全量 rebase 并合入父基准分支；冲突全回滚并返回带 dispatchId 的打回载荷与原生 send 命令。' },
+    { group: 'PR 与有序合入', cmd: 'vmo integrate --status | --abort', desc: '查看断点或安全中止异常中断的合入。' },
+    { group: '安装管理', cmd: 'vmo install-cli [--check] | install-skill [--path <dir>]', desc: '安装并体检 ~/.local/bin/vmo 与配套 Skill。' }
+  ];
+
+  function renderCli(q) {
+    const query = (q || '').trim().toLowerCase();
+    const tbody = document.querySelector('#cliTable tbody');
+    const list = cliRows.filter((r) => !query || (r.group + ' ' + r.cmd + ' ' + r.desc).toLowerCase().includes(query));
+    tbody.innerHTML = list.map((r) =>
+      '<tr><td><span class="vmo-tag tag-keep">' + r.group + '</span></td>' +
+      '<td><code class="mono" style="font-size:11.5px;font-weight:600;">' + r.cmd + '</code></td>' +
+      '<td>' + r.desc + '</td></tr>'
+    ).join('') || '<tr><td colspan="3" style="color:var(--muted-foreground,#5b6475)">无匹配命令</td></tr>';
+  }
+  document.getElementById('cliSearch').addEventListener('input', (e) => renderCli(e.target.value));
+  renderCli('');
+
+  const mockViews = {
+    orch: {
+      badge: 'run/1214',
+      items: [
+        { left: '<strong>PR #1 · schema-sync</strong> <span class="mono" style="color:var(--muted-foreground)">dispatch:disp_01A · 2 write · clean</span>', right: '<span class="vmo-tag tag-keep">可 integrate</span>' },
+        { left: '<strong>PR #2 · auth-fix</strong> <span class="mono" style="color:var(--muted-foreground)">dispatch:disp_01B · api rebase 冲突</span>', right: '<span class="vmo-tag tag-delete">已打回原 Worker</span>' },
+        { left: '<strong>Task · ui-polish</strong> <span class="mono" style="color:var(--muted-foreground)">dispatch:disp_01C · claude working</span>', right: '<span class="vmo-tag tag-new">编码中</span>' }
+      ]
+    },
+    ws: {
+      badge: 'run/1214',
+      items: [
+        { left: '<strong class="mono">repos/kickart_api</strong> <span style="color:var(--muted-foreground)">feat/agent_1214 · clean</span>', right: '<span class="vmo-tag tag-new">write</span>' },
+        { left: '<strong class="mono">repos/muse-agent</strong> <span style="color:var(--muted-foreground)">feat/agent_1214 · clean</span>', right: '<span class="vmo-tag tag-new">write</span>' },
+        { left: '<strong class="mono">repos/idl</strong> <span style="color:var(--muted-foreground)">detached @ a77449d</span>', right: '<span class="vmo-tag tag-delete">read-only</span>' }
+      ]
+    },
+    main: {
+      badge: 'main (静态目录)',
+      items: [
+        { left: '<strong>全量仓目录</strong> <span class="mono">virtual-monorepo/repos.json</span>', right: '<span class="vmo-tag tag-keep">76 repos</span>' },
+        { left: '<strong>同步签出</strong> <span class="mono">orca.yaml → scripts.setup: vmo setup</span>', right: '<span class="vmo-tag tag-new">已启用</span>' },
+        { left: '<strong>运行态存储</strong> <span class="mono">plugins-data/virtual-monorepo-orchestration/vmo.db (不入 Git)</span>', right: '<span class="vmo-tag tag-keep">对齐 Orca</span>' }
+      ]
+    }
+  };
+  function renderMock(key) {
+    const m = mockViews[key];
+    document.getElementById('mockBranchBadge').textContent = m.badge;
+    document.getElementById('mockBody').innerHTML = m.items.map((it) => '<div class="vmo-mock-item"><div>' + it.left + '</div><div>' + it.right + '</div></div>').join('');
+    document.querySelectorAll('.vmo-mock-pill').forEach((p) => p.classList.toggle('active', p.dataset.mock === key));
+  }
+  document.querySelectorAll('.vmo-mock-pill').forEach((p) => p.addEventListener('click', () => renderMock(p.dataset.mock)));
+  renderMock('orch');
+})();
+</script>
+</body>
+</html>

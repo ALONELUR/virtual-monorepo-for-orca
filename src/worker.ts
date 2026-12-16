@@ -1,256 +1,111 @@
+import type { OrcaWorkerApi } from 'orca/worker';
 import { userInstall, repoSkill, installSkill } from '../lib/install.mjs';
 import { changeMount } from '../lib/mounts.mjs';
-import { get, type ClientRequest } from 'node:http';
-import type { OrcaWorkerApi } from 'orca/worker';
-import { createDaemon } from '../lib/server.mjs';
-import { resolveHome, resolveSocket } from '../lib/context.mjs';
-import { editWorkspace, workspaceState, inspectWorkspace, type WorkspaceInspection } from '../lib/workspace.mjs';
-import { translator, statusText } from './i18n';
-import type { Snapshot, View, Language } from './protocol';
+import { editWorkspace, workspaceState, inspectWorkspace } from '../lib/workspace.mjs';
+import { registerHooks } from './hooks';
+import type { View } from './protocol';
 
-type DaemonHandle = {
-  homeDir: string;
-  socketPath: string;
-  snapshot: () => Snapshot;
-  close: () => void;
-};
-
-let dispose: (() => void) | undefined;
-
-function fetchSnapshot(socketPath: string): Promise<Snapshot> {
-  return new Promise((resolve, reject) => {
-    const req = get({ socketPath, path: '/v1/snapshot' }, (res) => {
-      let body = '';
-      res.setEncoding('utf8');
-      res.on('data', (s) => {
-        body += s;
-        if (body.length > 240000) res.destroy(new Error('Large snapshot'));
-      });
-      res.on('error', reject);
-      res.on('end', () => {
-        try {
-          if (res.statusCode !== 200) throw new Error('multi-repo-swarm unavailable');
-          resolve(JSON.parse(body));
-        } catch (e) {
-          reject(e);
-        }
-      });
-    });
-    req.setTimeout(1800, () => req.destroy(new Error('Timeout')));
-    req.on('error', reject);
-  });
-}
+let stop: (() => void) | undefined;
 
 export default function activate(orca: OrcaWorkerApi) {
-  const homeDir = resolveHome();
-  const socketPath = resolveSocket(homeDir);
-  let daemon: DaemonHandle | undefined;
-  let bootPromise: Promise<void> | undefined;
-  let stream: ClientRequest | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let stopped = false;
-  let last: View = { language: 'en', online: false, mode: 'offline', updated: 0, agents: [], workspace: null };
-  let loading: Promise<View> | undefined;
-  let dirty = false;
+  let active = true;
   let ensureLinks = true;
-  let current: WorkspaceInspection | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const backend = () => import('../lib/runtime.mjs');
 
-  async function resolveFocusedWorkspacePath(): Promise<{ path: string; displayName?: string } | null> {
-    const ctx = await orca.host.call('workspace.readContext').catch(() => null);
-    if (!ctx) return null;
-    const listed = await orca.host.call('workspace.list').catch(() => null);
-    const matched = listed?.workspaces?.find((w) => w.id === ctx.workspaceId);
-    if (matched?.path && (!matched.hostId || matched.hostId === 'local'))
-      return { path: matched.path, displayName: ctx.displayName || matched.name };
-    return null;
+  async function context() {
+    const [focus, list] = await Promise.all([
+      orca.host.call('workspace.readContext'),
+      orca.host.call('workspace.list'),
+    ]);
+    const local = list.workspaces.filter((w) => !w.hostId || w.hostId === 'local');
+    const focused = local.find((w) => w.id === focus?.workspaceId);
+    return { local, focused };
   }
 
-  function updateStatusBar(view: View) {
-    if (!orca.host.has('statusBar.update')) return;
-    const held = view.snapshot?.leases.length || 0;
-    const text = statusText(view);
-    const tooltip = translator(view.language)('Shared lanes and workspace repositories');
-    const tone = !view.online ? 'warning' : held ? 'accent' : 'neutral';
-    void orca.host.call('statusBar.update', { id: 'swarm-status', text, tone, tooltip }).catch(() => {});
+  async function snapshot(): Promise<View> {
+    const [settings, { local, focused }] = await Promise.all([orca.settings.get(), context()]);
+    const auto = settings.autoInstallSkill !== false;
+    const links = userInstall({ write: ensureLinks && auto && active });
+    ensureLinks = false;
+    const [inspection, native] = await Promise.all([
+      focused ? inspectWorkspace(focused.path, { displayName: focused.name }) : null,
+      focused ? orca.host.call('agents.list', { workspaceId: focused.id }) : null,
+    ]);
+    const workspace = workspaceState(inspection);
+    const runtime = workspace?.isVmoWorkspace ? await (await backend()).runtime(workspace.path) : undefined;
+    const related = new Set([workspace?.path]);
+    for (const record of [...(runtime?.assignments ?? []), ...(runtime?.prs ?? [])]) {
+      related.add(record.parent);
+      if (record.child) related.add(record.child);
+    }
+    return {
+      language: settings.language === 'zh' ? 'zh' : 'en',
+      installs: { ...links, auto, ...(workspace?.isGitRepo && { repo: await repoSkill(workspace.path) }) },
+      workspace,
+      ...(runtime && { runtime }),
+      updated: Date.now(),
+      workspaces: local.filter((w) => related.has(w.path)).map(({ name, path }) => ({ name, path })),
+      agents: (native?.agents ?? []).map((a) => ({
+        agent: a.agent ?? 'Agent',
+        title: a.task?.title ?? a.title ?? null,
+        state: a.state,
+      })),
+    };
   }
 
-  function schedule(delay: number) {
-    if (stopped || timer) return;
-    timer = setTimeout(async () => {
+  let revision = 0;
+  async function publish() {
+    const current = ++revision;
+    const view = await snapshot();
+    if (active && revision === current) orca.panels.post('vmo.changed', view);
+    return view;
+  }
+  function changed() {
+    if (!active || timer) return;
+    timer = setTimeout(() => {
       timer = undefined;
-      const view = await refresh();
-      if (!stopped) {
-        updateStatusBar(view);
-        orca.panels.post('swarm.changed', view);
-      }
-    }, delay);
+      void publish().catch((err) => orca.log(String(err)));
+    }, 100);
     timer.unref();
   }
 
-  function subscribe(seq: number) {
-    if (daemon || stream || stopped) return;
-    stream = get(
-      { socketPath, path: '/v1/events?after=' + seq, headers: { Accept: 'text/event-stream' } },
-      (res) => {
-        res.on('error', () => stream?.destroy());
-        let pending = '';
-        res.setEncoding('utf8');
-        res.on('data', (chunk: string) => {
-          const lines = (pending + chunk).split(/\r\n|\r|\n/);
-          pending = lines.pop() || '';
-          if (lines.some((line) => line.startsWith('data:'))) schedule(150);
-        });
-      }
-    );
-    stream.on('error', () => {});
-    stream.on('close', () => {
-      stream = undefined;
-      schedule(1800);
-    });
-    stream.setTimeout(35000, () => stream?.destroy());
-  }
-
-  async function ensureEmbedded(settings: Record<string, unknown>) {
-    if (daemon || stopped) return;
-    if (bootPromise) return bootPromise;
-    bootPromise = (async () => {
-      if (process.env.MULTI_REPO_SWARM_CLIENT_ONLY === '1') return;
-      try {
-        daemon = await createDaemon({
-          homeDir,
-          leaseSeconds: typeof settings.leaseSeconds === 'number' ? settings.leaseSeconds : undefined,
-          associationWindowSeconds:
-            typeof settings.associationWindowSeconds === 'number' ? settings.associationWindowSeconds : undefined,
-          getAliases: () => current?.config.aliases || [],
-          onChange: () => schedule(100),
-        });
-      } catch {
-        // Another daemon already owns the socket; fall back to socket client mode.
-      }
-    })().finally(() => {
-      bootPromise = undefined;
-    });
-    return bootPromise;
-  }
-
-  async function load(): Promise<View> {
-    const settings: Record<string, unknown> = await orca.settings
-      .get()
-      .catch(() => ({ language: last.language, autoInstallSkill: false }));
-    const language: Language = settings.language === 'zh' ? 'zh' : 'en';
-    const auto = settings.autoInstallSkill !== false;
-    const links = userInstall({ write: ensureLinks && auto && !stopped });
-    ensureLinks = false;
-    await ensureEmbedded(settings);
-    const [nativeAgents, focused] = await Promise.all([
-      orca.host.call('agents.list').catch(() => null),
-      resolveFocusedWorkspacePath(),
-    ]);
-    const agents = (nativeAgents?.agents || [])
-      .slice(0, 32)
-      .map((a) => ({ agent: a.agent || 'Agent', state: a.state, title: a.title }));
-    current = focused
-      ? await inspectWorkspace(focused.path, { displayName: focused.displayName }).catch(() => null)
-      : null;
-
-    const workspace = workspaceState(current);
-    const installs = { ...links, auto, ...(workspace?.isGitRepo && { repo: await repoSkill(workspace.path) }) };
-    if (daemon) {
-      last = {
-        language,
-        installs,
-        online: true,
-        mode: 'embedded',
-        agents,
-        workspace,
-        snapshot: daemon.snapshot(),
-        updated: Date.now(),
-      };
-      updateStatusBar(last);
-      return last;
-    }
-
-    try {
-      const data = await fetchSnapshot(socketPath);
-      last = {
-        language,
-        installs,
-        online: true,
-        mode: 'client',
-        agents,
-        workspace,
-        snapshot: data,
-        updated: Date.now(),
-      };
-      subscribe(data.seq);
-    } catch {
-      last = { ...last, language, installs, online: false, mode: 'offline', agents, workspace };
-      schedule(3000);
-    }
-    updateStatusBar(last);
-    return last;
-  }
-
-  function refresh() {
-    if (loading) {
-      dirty = true;
-      return loading;
-    }
-    loading = load().finally(() => {
-      loading = undefined;
-      if (dirty) {
-        dirty = false;
-        schedule(150);
-      }
-    });
-    return loading;
-  }
-
-  orca.panels.handle('swarm.snapshot', refresh);
   async function mutate(root: string, apply: (dir: string) => Promise<unknown>) {
     if (!root) throw new Error('Refresh the workspace before editing.');
-    const focused = await resolveFocusedWorkspacePath();
+    const { focused } = await context();
     if (!focused) throw new Error('Focus a local Git workspace first.');
     await apply(focused.path);
-    // A snapshot started before the write may still contain the old Git state.
-    if (loading) await loading;
-    const view = await refresh();
-    if (!stopped) orca.panels.post('swarm.changed', view);
-    return view;
+    return publish();
   }
-  orca.panels.handle('swarm.workspace.init', ({ root }) =>
+  orca.panels.handle('vmo.snapshot', snapshot);
+  orca.panels.handle('vmo.workspace.init', ({ root }) =>
     mutate(root, (dir) => editWorkspace(dir, { action: 'init' }, root))
   );
-  orca.panels.handle('swarm.repo.edit', ({ root, change }) =>
+  orca.panels.handle('vmo.repo.edit', ({ root, change }) =>
     mutate(root, (dir) => editWorkspace(dir, change, root))
   );
-  orca.panels.handle('swarm.skill.install', ({ root }) => mutate(root, (dir) => installSkill(dir, root)));
-  orca.panels.handle('swarm.mount', ({ root, change: { action, name, access } }) =>
+  orca.panels.handle('vmo.skill.install', ({ root }) => mutate(root, (dir) => installSkill(dir, root)));
+  orca.panels.handle('vmo.mount', ({ root, change: { action, name, access } }) =>
     mutate(root, (dir) => changeMount(dir, { action, name, access }, root))
   );
 
-  const settingsSub = orca.settings.onDidChange(({ key }) => {
-    if (key === 'autoInstallSkill') ensureLinks = true;
-    if (key === 'language' || key === 'autoInstallSkill') schedule(0);
-  });
-  const agentSub = orca.events.on('agent.status.changed', () => schedule(150));
-  const wsSub = orca.events.on('workspace.changed', () => schedule(150));
-
-  void refresh();
-
-  dispose = () => {
-    stopped = true;
-    settingsSub.dispose();
-    agentSub.dispose();
-    wsSub.dispose();
+  const subs = [
+    ...registerHooks(orca, backend, changed),
+    orca.events.on('workspace.changed', changed),
+    orca.settings.onDidChange(({ key }) => {
+      if (key === 'autoInstallSkill') ensureLinks = true;
+      changed();
+    }),
+  ];
+  changed();
+  stop = () => {
+    active = false;
     clearTimeout(timer);
-    stream?.destroy();
-    daemon?.close();
-    daemon = undefined;
+    for (const sub of subs) sub.dispose();
   };
 }
 
 export function deactivate() {
-  dispose?.();
-  dispose = undefined;
+  stop?.();
+  stop = undefined;
 }

@@ -2,7 +2,7 @@ import type { RepoEdit, WorkspaceState } from '../src/protocol';
 
 export type WorkspaceInspection = WorkspaceState & {
   config: {
-    aliases: { pattern: string; template: string; flags?: string }[];
+    verifyCommand: string | null;
   };
 };
 

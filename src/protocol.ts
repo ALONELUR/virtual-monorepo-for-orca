@@ -1,6 +1,13 @@
+import type { Runtime } from '../lib/runtime.mjs';
 export type Access = 'read-only' | 'write';
 export type Language = 'en' | 'zh';
-export type Declaration = { name: string; path: string; access: Access; sourceRepo?: string; baseBranch?: string };
+export type Declaration = {
+  name: string;
+  path: string;
+  access: Access;
+  sourceRepo?: string;
+  baseBranch?: string;
+};
 export type RepoEdit = {
   action: 'add' | 'edit' | 'remove' | 'access' | 'toggle';
   name: string;
@@ -16,14 +23,14 @@ export type Installation = {
   ignored?: boolean;
   code?: string;
 };
-export type UserInstall = { skill: Installation; cli: Installation };
+export type UserInstall = { skill: Installation; cli: Installation; alias: Installation };
 export type RepoEntry = {
   localMount?: boolean;
   name: string;
   path: string;
   mounted: boolean;
   access: 'write' | 'read-only';
-  swarmable: boolean;
+  writable: boolean;
   reason?: string | null;
   branch: string | null;
   sha: string | null;
@@ -40,11 +47,10 @@ export type WorkspaceState = {
   branch: string | null;
   sha: string | null;
   dirty: boolean | null;
-  isSwarmWorkspace: boolean;
-  hasSwarmDir: boolean;
-  swarmDir: string | null;
+  isVmoWorkspace: boolean;
+  hasVmoDir: boolean;
+  vmoDir: string | null;
   staticSource: string;
-  dynamicSource: string | null;
   gitChanges: string[] | null;
   ignoredPaths: string[];
   errors: string[];
@@ -52,91 +58,35 @@ export type WorkspaceState = {
   configSummary: {
     name: string | null;
     file: string | null;
-    reposFrom: string | null;
-    observers: string[];
     skillsDirs: number;
     maps: string[];
-    aliases: number;
     docs: boolean;
   };
-  level: 'main' | 'release' | 'task' | 'subtask' | 'workspace' | null;
-  release?: string | null;
-  task?: string | null;
-  subtask?: string | null;
   reposDir: string;
   repos: RepoEntry[];
-  swarmableCount: number;
+  writableCount: number;
   mountedCount: number;
-};
-
-export type Snapshot = {
-  seq: number;
-  jobs: {
-    id: string;
-    goal: string;
-    extra?: string;
-    actor: string;
-    state: string;
-    target: string;
-    cwd: string;
-    warnings: string[];
-    retryOf?: string;
-  }[];
-  leases: { resource: string; owner: string; expires: number }[];
-  reports: {
-    seq: number;
-    job?: string;
-    actor: string;
-    run: string;
-    kind: string;
-    summary: string;
-    extra: string;
-    late: boolean;
-  }[];
-  modules: {
-    module: string;
-    type?: string;
-    deployed?: string;
-    gateCommit?: string;
-    run?: string;
-    task: string;
-    status: string;
-    commit: string;
-    lane: string;
-    missing: string;
-  }[];
-  timeline: {
-    seq: number;
-    at: number;
-    kind: string;
-    job?: string;
-    actor: string;
-    detail: string;
-    possible: string;
-    late: boolean;
-  }[];
 };
 
 export type View = {
   installs?: UserInstall & { repo?: Installation; auto: boolean };
   language: Language;
-  online: boolean;
-  mode: 'embedded' | 'client' | 'offline';
   updated: number;
   workspace?: WorkspaceState | null;
-  snapshot?: Snapshot;
+  runtime?: Runtime;
+  workspaces: { name: string; path: string }[];
   agents: { agent: string; state: string; title?: string | null }[];
 };
 
 declare module 'orca' {
   interface PluginRequests {
-    'swarm.snapshot': { output: View };
-    'swarm.workspace.init': { input: { root: string }; output: View };
-    'swarm.skill.install': { input: { root: string }; output: View };
-    'swarm.mount': { input: { root: string; change: MountChange }; output: View };
-    'swarm.repo.edit': { input: { root: string; change: RepoEdit }; output: View };
+    'vmo.snapshot': { output: View };
+    'vmo.workspace.init': { input: { root: string }; output: View };
+    'vmo.skill.install': { input: { root: string }; output: View };
+    'vmo.mount': { input: { root: string; change: MountChange }; output: View };
+    'vmo.repo.edit': { input: { root: string; change: RepoEdit }; output: View };
   }
   interface PluginPanelEvents {
-    'swarm.changed': View;
+    'vmo.changed': View;
   }
 }

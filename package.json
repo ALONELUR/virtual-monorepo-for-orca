@@ -1,11 +1,12 @@
 {
-  "name": "multi-repo-swarm",
-  "version": "0.1.0",
+  "name": "virtual-monorepo-orchestration",
+  "version": "2.0.0",
   "type": "module",
   "license": "MIT",
-  "description": "Standalone Orca plugin for Git workspaces, repository-local configuration, shared test lanes and deployment observations.",
+  "description": "Orca worktree mounts and ordered local pull requests across Git repositories.",
   "bin": {
-    "multi-repo-swarm": "./bin/multi-repo-swarm.mjs"
+    "virtual-monorepo-orchestration": "./bin/virtual-monorepo-orchestration.mjs",
+    "vmo": "./bin/virtual-monorepo-orchestration.mjs"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",

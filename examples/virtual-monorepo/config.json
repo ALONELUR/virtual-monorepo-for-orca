@@ -1,0 +1,17 @@
+{
+  "name": "Checkout",
+  "sources": {
+    "skillsDirs": [
+      "./skills"
+    ],
+    "docs": {
+      "cwd": ".",
+      "dirs": [
+        "./docs"
+      ]
+    },
+    "maps": {
+      "services": "./maps/services.tsv"
+    }
+  }
+}

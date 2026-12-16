@@ -33,9 +33,9 @@ const actionError = atom<string | null>(null);
 const busy = atom(false);
 type Draft = Declaration & { root: string; previousName?: string };
 const draft = atom<Draft | null>(null);
-const tabs = ['Workspace', 'Swarm', 'Lanes', 'Timeline'] as const;
+const tabs = ['Workspace', 'Orchestration'] as const;
 const selected = atom<(typeof tabs)[number]>('Workspace');
-const section = atom<'mounted' | 'other' | 'fallback'>('mounted');
+const section = atom<'mounted' | 'other'>('mounted');
 const search = atom('');
 const page = atom(0);
 const pageSize = 8;
@@ -45,7 +45,7 @@ function filter(value: string) {
   set(page, 0);
 }
 
-function switchSection(next: 'mounted' | 'other' | 'fallback') {
+function switchSection(next: 'mounted' | 'other') {
   set(section, next);
   set(draft, null);
   set(actionError, null);
@@ -55,17 +55,16 @@ function switchSection(next: 'mounted' | 'other' | 'fallback') {
 function accept(view: View) {
   const prior = read(state)?.workspace;
   const ws = view.workspace;
-  if (prior?.path !== ws?.path || prior?.branch !== ws?.branch || prior?.dynamicSource !== ws?.dynamicSource)
-    switchSection('mounted');
+  if (prior?.path !== ws?.path || prior?.branch !== ws?.branch) switchSection('mounted');
   set(state, view);
 }
 
 async function refresh() {
   set(actionError, null);
   try {
-    accept(await plugin.request('swarm.snapshot'));
-  } catch {
-    set(state, { ...(read(state) || { language: 'en', agents: [], updated: 0 }), online: false, mode: 'offline' });
+    accept(await plugin.request('vmo.snapshot'));
+  } catch (error) {
+    set(actionError, error instanceof Error ? error.message : 'Workspace update failed');
   }
 }
 
@@ -105,14 +104,14 @@ function update(root: string, change?: RepoEdit) {
   return perform(
     () =>
       change
-        ? plugin.request('swarm.repo.edit', { root, change })
-        : plugin.request('swarm.workspace.init', { root }),
+        ? plugin.request('vmo.repo.edit', { root, change })
+        : plugin.request('vmo.workspace.init', { root }),
     change
   );
 }
 
 function mountAction(root: string, change: MountChange) {
-  return perform(() => plugin.request('swarm.mount', { root, change }));
+  return perform(() => plugin.request('vmo.mount', { root, change }));
 }
 
 function installations(t: Translate, view: View) {
@@ -133,6 +132,7 @@ function installations(t: Translate, view: View) {
       <Row gap="sm" wrap>
         {item(t('Global skill'), info.skill)}
         {item('CLI', info.cli)}
+        {item('vmo', info.alias)}
         {repo && item(t('Repo skill'), repo)}
       </Row>
       {!info.auto && (
@@ -140,7 +140,7 @@ function installations(t: Translate, view: View) {
           {t('Automatic installation is off.')}
         </Text>
       )}
-      {[info.skill, info.cli, repo].some((i) => i?.status === 'conflict') && (
+      {[info.skill, info.cli, info.alias, repo].some((i) => i?.status === 'conflict') && (
         <Text size="xs" tone="warning">
           {t('Path conflict. Existing files and unrelated links were left untouched.')}
         </Text>
@@ -154,7 +154,7 @@ function installations(t: Translate, view: View) {
         <Button
           variant="ghost"
           disabled={read(busy) || !!read(draft)}
-          onPress={() => perform(() => plugin.request('swarm.skill.install', { root: ws.path }))}
+          onPress={() => perform(() => plugin.request('vmo.skill.install', { root: ws.path }))}
         >
           {t(repo.status === 'outdated' ? 'Update repo skill' : 'Install skill in repo')}
         </Button>
@@ -233,7 +233,11 @@ function actions(t: Translate, ws: WorkspaceState, r: Declaration, disabled: boo
         variant="ghost"
         disabled={disabled}
         onPress={() =>
-          update(ws.path, { action: 'access', name: r.name, access: r.access === 'write' ? 'read-only' : 'write' })
+          update(ws.path, {
+            action: 'access',
+            name: r.name,
+            access: r.access === 'write' ? 'read-only' : 'write',
+          })
         }
       >
         {t(r.access === 'write' ? 'Make read-only' : 'Allow writes')}
@@ -271,7 +275,9 @@ function mountedCard(t: Translate, ws: WorkspaceState, r: RepoEntry) {
       <Text size="xs" muted>
         {r.path}
       </Text>
-      <Badge tone={r.swarmable ? 'success' : 'neutral'}>{t(r.swarmable ? 'Swarmable' : 'No agent writes')}</Badge>
+      <Badge tone={r.writable ? 'success' : 'neutral'}>
+        {t(r.writable ? 'Worker writes' : 'No agent writes')}
+      </Badge>
       {r.localMount === false ? (
         <Text muted size="xs">
           {t('External checkout. Manage it at its original path.')}
@@ -324,9 +330,7 @@ function repositories(t: Translate, ws: WorkspaceState) {
   // The other tab includes active but unmounted entries plus catalog-only names, once each.
   const other = [...ws.repos.filter((r) => !r.mounted), ...ws.declarations.filter((r) => !active.has(r.name))];
   const showMounted = !main && tab === 'mounted';
-  const staticList = main || tab === 'fallback';
-  const editable = staticList || !ws.dynamicSource;
-  const rows: RowData[] = staticList ? ws.declarations : other;
+  const rows: RowData[] = main ? ws.declarations : other;
   const term = read(search).trim().toLowerCase();
   const matches = term
     ? rows.filter((r) =>
@@ -337,7 +341,10 @@ function repositories(t: Translate, ws: WorkspaceState) {
   const index = Math.min(read(page), pages - 1);
   const start = index * pageSize;
   const toggle = (key: 'mounted' | 'other', count: number) => (
-    <Button variant={(key === 'mounted') === showMounted ? 'solid' : 'ghost'} onPress={() => switchSection(key)}>
+    <Button
+      variant={(key === 'mounted') === showMounted ? 'solid' : 'ghost'}
+      onPress={() => switchSection(key)}
+    >
       {t(key === 'mounted' ? 'Mounted' : 'Other') + ' (' + count + ')'}
     </Button>
   );
@@ -353,16 +360,6 @@ function repositories(t: Translate, ws: WorkspaceState) {
           {toggle('other', other.length)}
         </Row>
       )}
-      {ws.dynamicSource && (
-        <Text size="xs">
-          {t('Active source')} · {ws.dynamicSource}
-        </Text>
-      )}
-      {ws.configSummary.reposFrom && !ws.dynamicSource && (
-        <Text muted size="xs">
-          {t('Inactive source')} · {ws.configSummary.reposFrom}
-        </Text>
-      )}
       {showMounted ? (
         <Stack gap="sm">
           {!mounted.length && <Text muted>{t('No mounted repositories.')}</Text>}
@@ -371,23 +368,8 @@ function repositories(t: Translate, ws: WorkspaceState) {
       ) : (
         <Stack gap="sm">
           <Text size="xs">
-            {t(ws.dynamicSource ? 'Static fallback' : 'Static catalog')} · {ws.staticSource}
+            {t('Repository catalog')} · {ws.staticSource}
           </Text>
-          {ws.dynamicSource && (
-            <Text tone="warning" size="xs">
-              {t('Edits only update repos.json. The active source stays unchanged.')}
-            </Text>
-          )}
-          {ws.dynamicSource && !main && (
-            <Button variant="ghost" onPress={() => switchSection(staticList ? 'other' : 'fallback')}>
-              {t(staticList ? 'Back to active list' : 'Edit static fallback')}
-            </Button>
-          )}
-          {editable && ws.staticSource !== 'repos.json' && (
-            <Text muted size="xs">
-              {t('Saving creates repos.json and keeps the original file.')}
-            </Text>
-          )}
           <Input
             label={t('Search repositories')}
             placeholder={t('Name, source or path')}
@@ -404,7 +386,7 @@ function repositories(t: Translate, ws: WorkspaceState) {
                 {t('Clear')}
               </Button>
             )}
-            {editable && !form && (
+            {!form && (
               <Button
                 disabled={disabled}
                 onPress={() => set(draft, { root: ws.path, name: '', path: '', access: 'write' })}
@@ -413,16 +395,14 @@ function repositories(t: Translate, ws: WorkspaceState) {
               </Button>
             )}
           </Row>
-          {editable && form && !form.previousName && repoEditor(t, form, disabled)}
+          {form && !form.previousName && repoEditor(t, form, disabled)}
           {!matches.length && (
             <Text muted>
-              {t(
-                term ? 'No matches.' : main || staticList ? 'No repositories declared.' : 'No other repositories.'
-              )}
+              {t(term ? 'No matches.' : main ? 'No repositories declared.' : 'No other repositories.')}
             </Text>
           )}
           {matches.slice(start, start + pageSize).map((r) => {
-            const entry = editable && declared.get(r.name);
+            const entry = declared.get(r.name);
             if (entry && form?.previousName === r.name) return repoEditor(t, form, disabled);
             const info = [r.sourceRepo, r.baseBranch ? t('Base') + ' ' + r.baseBranch : r.devBranch, r.path]
               .filter(Boolean)
@@ -438,17 +418,12 @@ function repositories(t: Translate, ws: WorkspaceState) {
                     {info}
                   </Text>
                 )}
-                {!staticList && ws.dynamicSource && (
-                  <Text size="xs" muted>
-                    {t(active.has(r.name) ? 'Active source' : 'Static only')}
-                  </Text>
-                )}
-                {!staticList && !ws.dynamicSource && !entry && (
+                {!main && !entry && (
                   <Text size="xs" muted>
                     {t('Local discovery')}
                   </Text>
                 )}
-                {!staticList && (
+                {!main && (
                   <Row wrap gap="xs">
                     <Button
                       disabled={disabled || !!form}
@@ -458,7 +433,9 @@ function repositories(t: Translate, ws: WorkspaceState) {
                     </Button>
                     <Button
                       disabled={disabled || !!form}
-                      onPress={() => mountAction(ws.path, { name: r.name, action: 'mount', access: 'read-only' })}
+                      onPress={() =>
+                        mountAction(ws.path, { name: r.name, action: 'mount', access: 'read-only' })
+                      }
                     >
                       {t('Mount (read-only)')}
                     </Button>
@@ -491,20 +468,17 @@ function workspace(t: Translate, view?: View | null) {
     return (
       <Stack>
         {view && installations(t, view)}
-        <Text muted>{t('Focus a local Git workspace in Orca to inspect its Swarm status and sub-repos.')}</Text>
+        <Text muted>{t('Select a local Git workspace.')}</Text>
       </Stack>
     );
-  const summary = ws.configSummary;
   const branch = ws.branch === 'detached' ? t('detached') : ws.branch;
   return (
     <Stack gap="sm">
       <Card>
         <Row justify="between" wrap>
           <Text weight="semibold">{ws.displayName}</Text>
-          <Badge tone={ws.isSwarmWorkspace ? 'success' : 'neutral'}>
-            {ws.isSwarmWorkspace
-              ? [t('Swarm Workspace'), ws.level && t(ws.level)].filter(Boolean).join(' · ')
-              : t('Regular Workspace')}
+          <Badge tone={ws.isVmoWorkspace ? 'success' : 'neutral'}>
+            {ws.isVmoWorkspace ? t('VMO workspace') : t('Regular Workspace')}
           </Badge>
         </Row>
         <Text size="xs">
@@ -516,27 +490,29 @@ function workspace(t: Translate, view?: View | null) {
           {ws.path}
         </Text>
         {!ws.isGitRepo && (
-          <Text tone="warning">{t('You must be in a Git repository to enable Multi-Repo Swarm.')}</Text>
+          <Text tone="warning">
+            {t('You must be in a Git repository to enable Virtual Monorepo Orchestration.')}
+          </Text>
         )}
         {ws.errors.map((e, i) => (
           <Text key={i} tone="warning">
             {diagnostic(t, e)}
           </Text>
         ))}
-        {ws.isGitRepo && !ws.isSwarmWorkspace && (
+        {ws.isGitRepo && !ws.isVmoWorkspace && (
           <>
             <Text muted size="xs">
-              {t('Create multi-repo-swarm/config.json and repos.json for Git review.')}
+              {t('Create virtual-monorepo/config.json and repos.json for Git review.')}
             </Text>
             <Button variant="solid" disabled={read(busy)} onPress={() => update(ws.path)}>
-              {t('Enable Multi-Repo Swarm')}
+              {t('Enable Virtual Monorepo Orchestration')}
             </Button>
           </>
         )}
-        {ws.isSwarmWorkspace && (
+        {ws.isVmoWorkspace && (
           <>
             <Row wrap justify="between">
-              <Text weight="semibold">multi-repo-swarm/</Text>
+              <Text weight="semibold">virtual-monorepo/</Text>
               <Badge tone={ws.ignoredPaths.length ? 'warning' : ws.gitChanges?.length ? 'accent' : 'neutral'}>
                 {ws.ignoredPaths.length
                   ? t('Ignored paths')
@@ -548,79 +524,37 @@ function workspace(t: Translate, view?: View | null) {
                 {line}
               </Text>
             ))}
-            {isMain(ws) && (
-              <>
-                <Text size="xs" muted>
-                  {[
-                    summary.file || t('Defaults'),
-                    summary.aliases + ' ' + t('aliases'),
-                    summary.skillsDirs + ' ' + t('skill folders'),
-                    summary.docs && t('Docs enabled'),
-                    summary.maps.length + ' ' + t('maps'),
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </Text>
-                <Text size="xs">
-                  {t('Observers')} · {summary.observers.join(', ') || t('none')}
-                </Text>
-              </>
-            )}
           </>
         )}
         {view && installations(t, view)}
       </Card>
-      {ws.isSwarmWorkspace && repositories(t, ws)}
+      {ws.isVmoWorkspace && repositories(t, ws)}
     </Stack>
   );
 }
 
 export function setup(ctx: PanelContext) {
-  ctx.subscriptions.push(plugin.on('swarm.changed', accept));
+  ctx.subscriptions.push(plugin.on('vmo.changed', accept));
   void refresh();
 }
 
 export default function Panel() {
   const view = read(state);
-  const data = view?.snapshot;
   const language = view?.language || 'en';
   const t = translator(language);
   const tab = read(selected);
   const err = read(actionError);
-  const queued = data?.jobs.filter((j) => j.state === 'queued').length || 0;
-  const time = (ms: number) => new Date(ms).toLocaleTimeString(language === 'zh' ? 'zh-CN' : 'en-US');
-  const short = (id?: string | null) => id?.slice(0, 8) || t('workspace');
-  const eventText = (kind: string, detail: string) => {
-    if (!detail) return t('recorded');
-    if (kind === 'workspace' && language === 'zh')
-      return detail.replace(/ (dirty|clean|unknown)(?= · |$)/g, (_, s) => ' ' + label(t, s));
-    return ['receipt', 'interrupted'].includes(kind) ? diagnostic(t, detail) : detail;
-  };
-
-  const reports = (
-    <Stack gap="sm">
-      <Heading level={3}>{t('Recent Goals & Reports')}</Heading>
-      {!data?.reports.length && (
-        <Text muted>{t('Share context with')} · multi-repo-swarm report --summary "..."</Text>
-      )}
-      {data?.reports.slice(0, 5).map((r) => (
-        <Card key={r.seq}>
-          <Text muted size="xs">
-            {[short(r.job), label(t, r.kind), r.actor || r.run || t('local'), r.late && t('late')]
-              .filter(Boolean)
-              .join(' · ')}
-          </Text>
-          <Text>{r.summary}</Text>
-        </Card>
-      ))}
-    </Stack>
-  );
+  const runtime = view?.runtime;
   return (
     <Stack gap="md">
       <Row justify="between" wrap>
-        <Heading>Multi-Repo Swarm</Heading>
+        <Heading>{t('Virtual Monorepo Orchestration')}</Heading>
         <Row gap="xs">
-          <Button variant="ghost" disabled={!view} onPress={() => chooseLanguage(language === 'zh' ? 'en' : 'zh')}>
+          <Button
+            variant="ghost"
+            disabled={!view}
+            onPress={() => chooseLanguage(language === 'zh' ? 'en' : 'zh')}
+          >
             {language === 'zh' ? 'English' : '中文'}
           </Button>
           <Button variant="ghost" onPress={refresh}>
@@ -628,23 +562,6 @@ export default function Panel() {
           </Button>
         </Row>
       </Row>
-      <Row gap="sm" wrap>
-        <Badge tone={view?.online ? 'success' : 'warning'}>
-          {t(
-            !view
-              ? 'Connecting'
-              : view.online
-                ? view.mode === 'embedded'
-                  ? 'Online · embedded'
-                  : 'Online · socket'
-                : 'Offline'
-          )}
-        </Badge>
-        <Text muted size="xs">
-          {view?.updated ? t('As of') + ' ' + time(view.updated) : t('Waiting for worker')}
-        </Text>
-      </Row>
-      {err && <Text tone="danger">{diagnostic(t, err)}</Text>}
       <Row gap="xs" wrap>
         {tabs.map((name) => (
           <Button key={name} variant={tab === name ? 'solid' : 'ghost'} onPress={() => set(selected, name)}>
@@ -652,126 +569,53 @@ export default function Panel() {
           </Button>
         ))}
       </Row>
-
-      {tab === 'Workspace' && (
-        <Stack gap="md">
-          {workspace(t, view)}
-          {reports}
-        </Stack>
-      )}
-
-      {tab === 'Swarm' && (
-        <Stack gap="md">
-          <Heading level={3}>{t('Orca Agents (Focused Workspace)')}</Heading>
-          {!view?.agents.length && <Text muted>{t('No active native agents reported.')}</Text>}
-          {view?.agents.map((a, i) => (
-            <Row key={i} justify="between">
-              <Text>{a.title ? a.agent + ' · ' + a.title : a.agent}</Text>
-              <Badge>{label(t, a.state)}</Badge>
-            </Row>
-          ))}
-          {reports}
-          <Heading level={3}>{t('Jobs & Sessions')}</Heading>
-          {!data?.jobs.length && <Text muted>{t('No recorded jobs yet.')}</Text>}
-          {data?.jobs.map((j) => (
-            <Card key={j.id}>
-              <Row justify="between">
-                <Text weight="semibold">{(j.actor || t('local')) + ' · ' + short(j.id)}</Text>
-                <Badge tone={j.state === 'held' || j.state === 'running' ? 'accent' : 'neutral'}>
-                  {label(t, j.state)}
-                </Badge>
-              </Row>
-              <Text>{j.goal === 'Holding shared lane' ? t('Holding shared lane') : j.goal}</Text>
-              <Text muted size="xs">
-                {j.target + (j.retryOf ? ' · ' + t('retry of') + ' ' + short(j.retryOf) : '')}
-              </Text>
-              {j.warnings.map((w, i) => (
-                <Text key={i} tone="warning">
-                  {diagnostic(t, w)}
-                </Text>
-              ))}
-            </Card>
-          ))}
-          {data?.timeline
-            .filter((e) => e.possible || e.kind === 'workspace')
-            .map((e) => (
-              <Text key={e.seq} muted size="xs">
-                {(diagnostic(t, e.possible) || short(e.job)) + ' · ' + eventText(e.kind, e.detail)}
-              </Text>
-            ))}
-        </Stack>
-      )}
-
-      {tab === 'Lanes' && (
-        <Stack gap="md">
-          <Heading level={3}>{t('Shared Lanes & Leases')}</Heading>
-          <Text muted size="xs">
-            {(data?.leases.length || 0) + ' ' + t('active leases') + ' · ' + queued + ' ' + t('queued')}
-          </Text>
-          {!data?.leases.length && (
-            <Text muted>{t(view?.online ? 'All lanes free.' : 'Lane state unknown.')}</Text>
-          )}
-          {data?.leases.map((l) => (
-            <Card key={l.resource}>
-              <Text weight="semibold">{l.resource}</Text>
-              <Text size="xs">
-                {t('Owner') + ' ' + short(l.owner) + ' · ' + t('expires') + ' ' + time(l.expires)}
-              </Text>
-            </Card>
-          ))}
-          {data?.jobs
-            .filter((j) => j.state === 'queued')
-            .map((j) => (
-              <Text key={j.id} size="xs">
-                {t('Queued') + ' · ' + short(j.id) + ' · ' + j.target}
-              </Text>
-            ))}
-          <Heading level={3}>{t('Deploy Observations')}</Heading>
-          {!data?.modules.length && (
-            <Text muted>
-              {t('Report observations with')} · multi-repo-swarm observe --module ... --json | multi-repo-swarm
-              report --kind deploy --file -
-            </Text>
-          )}
-          {data?.modules.map((m) => (
-            <Card key={m.module}>
-              <Text weight="semibold">
-                {[m.module, m.type, label(t, m.status || 'unknown')].filter(Boolean).join(' · ')}
-              </Text>
-              <Text size="xs">
-                {[m.task, m.lane, m.run ? t('Run') + ' ' + m.run : ''].filter(Boolean).join(' · ') ||
-                  t('No target metadata')}
-              </Text>
-              <Text size="xs">
-                {t('Gate') +
-                  ' ' +
-                  (m.gateCommit || t('unknown')) +
-                  ' · ' +
-                  t('Build') +
-                  ' ' +
-                  (m.commit || t('unknown'))}
-              </Text>
-              {m.deployed && <Text size="xs">{m.deployed}</Text>}
-              {m.missing && m.missing !== '[]' && <Text tone="warning">{t('Gaps') + ' · ' + m.missing}</Text>}
-            </Card>
-          ))}
-        </Stack>
-      )}
-
-      {tab === 'Timeline' && (
+      {err && <Text tone="danger">{diagnostic(t, err)}</Text>}
+      {tab === 'Workspace' ? (
+        workspace(t, view)
+      ) : (
         <Stack gap="sm">
-          <Text muted size="xs">
-            {t('Latest 50 events · newest first')}
-          </Text>
-          {!data?.timeline.length && <Text muted>{t('No events yet.')}</Text>}
-          {data?.timeline.map((e) => (
-            <Card key={e.seq}>
-              <Text muted size="xs">
-                {[time(e.at), short(e.job), label(t, e.kind), e.late && t('late')].filter(Boolean).join(' · ')}
-              </Text>
-              <Text>{eventText(e.kind, e.detail)}</Text>
-              {e.possible && <Text tone="warning">{diagnostic(t, e.possible)}</Text>}
+          <Heading level={3}>{t('Assignments')}</Heading>
+          {!runtime?.assignments.length && <Text muted>{t('No assignments.')}</Text>}
+          {runtime?.assignments.map((a) => (
+            <Card key={a.parent + '/' + a.name}>
+              <Row justify="between">
+                <Text weight="semibold">{a.name}</Text>
+                <Badge>{label(t, a.state)}</Badge>
+              </Row>
+              <Text size="xs">{t('Origin') + ' · ' + a.parent}</Text>
+              {a.child && <Text size="xs">{t('Worker workspace') + ' · ' + a.child}</Text>}
+              {a.runId && <Text size="xs">{t('Run') + ' · ' + a.runId}</Text>}
+              {a.taskId && <Text size="xs">{t('Task') + ' · ' + a.taskId}</Text>}
+              {a.dispatchId && <Text size="xs">{t('Dispatch') + ' · ' + a.dispatchId}</Text>}
+              <Text size="xs">{t('Write') + ' · ' + (a.write.join(', ') || t('none'))}</Text>
+              <Text size="xs">{t('Read-only') + ' · ' + (a.read.join(', ') || t('none'))}</Text>
             </Card>
+          ))}
+          <Heading level={3}>{t('Pull requests')}</Heading>
+          {!runtime?.prs.length && <Text muted>{t('No pull requests.')}</Text>}
+          {runtime?.prs.map((pr) => (
+            <Card key={pr.id}>
+              <Row justify="between">
+                <Text weight="semibold">{'#' + pr.id + ' ' + pr.name}</Text>
+                <Badge>{label(t, pr.state)}</Badge>
+              </Row>
+              <Text size="xs">{t('Origin') + ' · ' + pr.child}</Text>
+              <Text size="xs">{t('Target') + ' · ' + pr.parent}</Text>
+              {pr.dispatchId && <Text size="xs">{t('Dispatch') + ' · ' + pr.dispatchId}</Text>}
+              {pr.rejection && <Text tone="warning">{t('Reason for rejection') + ' · ' + pr.rejection}</Text>}
+            </Card>
+          ))}
+          <Heading level={3}>{t('Orca workspaces')}</Heading>
+          {!view?.workspaces.length && <Text muted>{t('No related workspaces.')}</Text>}
+          {view?.workspaces.map((w) => (
+            <Text key={w.path} size="xs">
+              {w.name + ' · ' + w.path}
+            </Text>
+          ))}
+          <Heading level={3}>{t('Agents in this workspace')}</Heading>
+          {!view?.agents.length && <Text muted>{t('No active agents.')}</Text>}
+          {view?.agents.map((a, i) => (
+            <Text key={i}>{[a.title, a.agent, label(t, a.state)].filter(Boolean).join(' · ')}</Text>
           ))}
         </Stack>
       )}

@@ -1,9 +1,9 @@
 {
   "manifestVersion": 2,
-  "id": "multi-repo-swarm",
-  "name": "Multi-Repo Swarm",
-  "version": "0.1.0",
-  "description": "Multi-repo swarm development in Orca: repo-local multi-repo-swarm/ config, mounted swarmable business sub-repos, and shared test-lane mutex.",
+  "id": "virtual-monorepo-orchestration",
+  "name": "Virtual Monorepo Orchestration",
+  "version": "2.0.0",
+  "description": "Manage repository mounts and review Orca worker assignments and pull requests.",
   "engines": {
     "orca": ">=1.4.248"
   },
@@ -12,57 +12,71 @@
   "main": "src/worker.ts",
   "contributes": {
     "events": [
-      { "on": "agent.status.changed" },
-      { "on": "workspace.changed" }
+      {
+        "on": "agent.status.changed"
+      },
+      {
+        "on": "workspace.changed"
+      },
+      {
+        "on": "workspace.removed"
+      }
     ],
     "panels": [
       {
-        "id": "multi-repo-swarm",
-        "title": "Multi-Repo Swarm",
+        "id": "virtual-monorepo-orchestration",
+        "title": "Virtual Monorepo Orchestration",
         "icon": "layers",
         "entry": "src/panel.tsx",
         "ui": "components"
-      }
-    ],
-    "statusBarItems": [
-      {
-        "id": "swarm-status",
-        "text": "Swarm: idle",
-        "icon": "layers",
-        "tooltip": "Multi-Repo Swarm workspace & shared lane queue"
       }
     ],
     "settings": [
       {
         "key": "autoInstallSkill",
         "type": "boolean",
-        "title": "Auto-install skill and CLI / 自动安装技能与命令行工具",
+        "title": "Auto-install skill and CLI / \u81ea\u52a8\u5b89\u88c5\u6280\u80fd\u4e0e\u547d\u4ee4\u884c\u5de5\u5177",
         "default": true
       },
       {
         "key": "language",
         "type": "string",
-        "title": "Language / 语言 (en · English, zh · 简体中文)",
-        "enum": ["en", "zh"],
+        "title": "Language / \u8bed\u8a00 (en \u00b7 English, zh \u00b7 \u7b80\u4f53\u4e2d\u6587)",
+        "enum": [
+          "en",
+          "zh"
+        ],
         "default": "en"
+      }
+    ],
+    "hooks": [
+      {
+        "event": "agent.launch.before",
+        "onError": "pass"
       },
       {
-        "key": "leaseSeconds",
-        "type": "number",
-        "title": "Default lease TTL (seconds)",
-        "default": 600
+        "event": "agent.prompt.before",
+        "onError": "pass"
       },
       {
-        "key": "associationWindowSeconds",
-        "type": "number",
-        "title": "Inferred trace window (seconds)",
-        "default": 120
+        "event": "agent.tool.before",
+        "onError": "pass"
+      },
+      {
+        "event": "editor.save.before",
+        "onError": "pass"
       }
     ]
   },
   "capabilities": [
-    { "kind": "agent:read" },
-    { "kind": "workspace:read" },
-    { "kind": "settings:own" }
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "settings:own"
+    }
   ]
 }

@@ -1,140 +1,74 @@
-# Multi-Repo Swarm
+# Virtual Monorepo Orchestration
 
-An Orca plugin and standalone CLI for teams that develop across several Git repositories and share a test environment. The workspace panel shows what is checked out, which repositories agents can edit, who is using each lane and what evidence is still missing. Agents choose how to divide and verify the work.
+VMO uses Orca's native Runs, Tasks and Dispatches. A worker gets a team Git worktree with its own business checkouts under `repos/`. The coordinator reviews local pull requests and integrates them in order. VMO does not push branches, open remote pull requests or send messages.
 
-## Enable a repository
+[项目结构与流程图](docs/virtual-monorepo-orchestration-architecture.html) · [Coordinator and worker skill](skills/virtual-monorepo-orchestration/SKILL.md)
 
-Use Node.js 22.13+ and Orca 1.4.248+. The CLI has no external runtime dependencies. From this plugin's source directory, run:
+## Install locally
+
+Use Node.js 22.13 or newer with `node:sqlite` and a local Orca desktop with host API 1.10. Run these commands in the plugin checkout.
 
 ```sh
+node bin/virtual-monorepo-orchestration.mjs install-cli
+vmo install-cli --check
 orca plugin validate .
 orca plugin dev load . --json
-# Review the worker and permissions, then follow Orca's fingerprint prompt.
-orca plugin open local.multi-repo-swarm --panel multi-repo-swarm
 ```
 
-Focus a local Git checkout. Choose **Workspace → Enable Multi-Repo Swarm**. This creates `multi-repo-swarm/config.json` and `multi-repo-swarm/repos.json` at the Git root. A parent checkout is enabled exactly when it has a local `multi-repo-swarm/` directory. A plain folder cannot be enabled, even if it contains a directory with that name. The plugin never initializes Git.
+Review Orca's access request before approving the development folder. Changes in that folder can restart the trusted worker. Keep the checkout in place. The plugin can install the same links automatically. Put `~/.local/bin` on the setup shell's PATH or use the absolute CLI path. Both `vmo` and `virtual-monorepo-orchestration` run the same program.
 
-## CLI and agent skill
+## Set up the team repo
 
-Enabling the worker installs links at `~/.local/bin/multi-repo-swarm` and `~/.agents/skills/multi-repo-swarm`. Add `~/.local/bin` to PATH if necessary. Disable **Auto-install skill and CLI** to stop automatic installation. Disabling or reloading the plugin leaves existing links in place. The installer repairs dangling links and recognizes earlier plugin installations. A file, directory or unrelated live link is preserved and reported as a conflict.
+In a local Git repo, run `vmo init --with-orca-setup`. This creates [the catalog and configuration](examples/virtual-monorepo/), adds a root ignore rule for the default mount directory, and creates `orca.yaml`. Existing setup commands are preserved. If one already exists, add `vmo setup` to it. Select **wait-for-setup** for the Orca project. With start-immediately, an agent can launch before setup finishes.
 
-Run `node bin/multi-repo-swarm.mjs install-cli --check` to inspect the links. Omit `--check` for a manual install. **Install skill in repo** or `multi-repo-swarm install-skill --path <checkout>` copies a regular file to `.agents/skills/multi-repo-swarm/SKILL.md` under the Git root for review. **Update repo skill** replaces an outdated local copy with the bundled version. Inspect any local edits before updating. The installer rejects linked path components.
+Edit `virtual-monorepo/repos.json` on the default branch. Each entry has a unique name, an access mode and an optional source. Use `sourcePath` for a local checkout, or `repo` for a key in `sourceMapFiles` or a path under `sourceRoots`. Only entries with `autoMount: true` mount by default on unassigned working branches. Explicit assignments replace these defaults. Share the setup, catalog, ignore rules and team context through Git before creating child worktrees.
 
-## Manage declarations
+## Run one task
+
+In the coordinator's clean working branch, use `vmo context overview`. Mount a baseline for every requested repo. Check the branch and SHA in `vmo workspace`.
 
 ```sh
-# From anywhere inside the parent checkout
-multi-repo-swarm init --name Checkout
-multi-repo-swarm repo add api --path ../checkout-api
-multi-repo-swarm repo add schemas --access read-only
-multi-repo-swarm repo edit api --path repos/checkout-api
-multi-repo-swarm repo access api --access read-only
-multi-repo-swarm repo toggle api
-multi-repo-swarm repo list
-multi-repo-swarm repo rm schemas
-multi-repo-swarm workspace --json
+vmo repo mount checkout-api --source ../checkout-api --base main
+vmo repo mount schemas --source ../schemas --access read-only
+orca orchestration run-create --objective "Update checkout validation" --json
+orca orchestration task-create --spec "Check schema compatibility and update checkout-api" --json
 ```
 
-`--workspace <dir>` selects a different parent checkout. `workspace`, `init` and `repo list` also accept `--path <dir>` for the parent. For `repo add` and `repo edit`, `--path` specifies the child checkout relative to the parent Git root, or an absolute path. Prefer relative paths in shared files.
-
-## Workspace views
-
-- **Main and master** open the repository catalog. Search by name, source repository, path or branch across the entire list. Results show eight entries per page. Local mount availability does not affect this list.
-- **Other branches** open **Mounted**, showing only checked-out repositories with their branch, commit, changes and access. **Other** combines unmounted entries from the active list with names found only in the static catalog. **Edit static fallback** opens the entire editable list when a dynamic source is active.
-- Choose **中文** or **English** in the panel header, or change **Language** in Orca plugin settings. The panel and status bar follow the same setting. Repository names, tool output and agent reports keep their original text.
-- For multiple skill sources, the first directory in `sources.skillsDirs` that provides a given skill name wins. Put workspace-specific skills first.
-
-## Local worktrees
-
-On a working branch, open **Other** and choose **Mount (write)** or **Mount (read-only)**. The parent repository needs a local source clone for each checkout. For example, add these fields to `multi-repo-swarm/config.json`:
-
-```json
-{
-  "sourceRoots": ["~/code", "../sources"],
-  "sourceMapFiles": ["~/code/checkouts.json"],
-  "reposDir": "repos"
-}
-```
-
-Use a map such as `{"team/api":"./api-checkout"}`. The CLI `--source` override is relative to the invoking directory. A declaration's `sourcePath` resolves from the Git root. Either override is authoritative. Otherwise the plugin checks map files first, then each configured source root, by repository identifier and then by name. Map values resolve relative to the map file. Root and map settings resolve from the Git root. All support `~/`. Missing sources produce a local diagnostic. There is no automatic clone or fetch.
+Use the returned IDs as RUN and TASK. Keep the assignment name unique across worktrees of this team Git repo.
 
 ```sh
-multi-repo-swarm repo mount api --access write --branch feature/search --base main
-multi-repo-swarm repo mount schemas --access read-only --source ../schemas
-multi-repo-swarm repo access api --access read-only
-multi-repo-swarm repo unmount schemas
+vmo assign validation --write checkout-api --read schemas --run "$RUN" --task-id "$TASK"
+orca orchestration worker-start --task "$TASK" --agent codex --worktree new-child --name validation --setup run --json
+vmo assign list
 ```
 
-Both interfaces reserve `main` and `master` for catalog management. Mounts go under `<reposDir>/<name>`. A writable checkout uses the requested branch, the declared development branch or a generated `swarm/<parent>/<name>` branch. Existing branches retain their commits. New branches and detached read-only checkouts prefer the local `origin/<base>` reference, then the local base, then HEAD when no explicit base was requested. If a branch is busy, the error names its checkout.
+Setup matches the child name or branch in the same Git repository. If Orca chose a different path, run `vmo setup validation` in the child. Use `--base` on assign only for an ancestor shared by the selected parent baselines. Each writable child gets a branch. Read-only checkouts use a detached HEAD.
 
-On a mounted repository, **Make read-only**, **Allow writes**, `repo access` and `repo toggle` change local collaboration metadata in `.local.json`. This leaves Git branches and filesystem permissions unchanged. A detached checkout stays detached. Mounts are local state. Review any warning about Git-visible paths before sharing changes.
+A terminal orchestration prompt with Task ID and Dispatch ID can bind the worker automatically. For chats or missing metadata, use the actual receipt and run `vmo bind --task "$TASK" --dispatch "$DISPATCH" --run "$RUN"` in the child. VMO stores this association locally. The coordinator must compare it with the native dispatch before accepting a PR.
 
-**Unmount** requires a clean checkout. It removes a linked Git worktree or unlinks a legacy symlink, preserving the external checkout, Git branch and catalog entry. Ordinary clones and paths outside the mount directory are protected. CLI-only `repo unmount <name> --force` can discard uncommitted files in a linked worktree. Use it only after confirming that loss is intended.
-
-## What changes on disk
-
-In the static catalog, **Add repository**, **Edit**, **Make read-only**, **Allow writes** and **Remove** update the static declaration in `multi-repo-swarm/repos.json`. A name alone defaults to `repos/<name>`. Catalog edits leave the checkout intact. Access is collaboration metadata. Only a mounted writable Git checkout is counted as swarmable. Detected but undeclared checkouts under `repos/` are shown separately as local discoveries. Local mount metadata may further restrict access.
-
-Inspect the changes before sharing:
+Once the worker has tested and committed the changes in the relevant repos, it runs `vmo pr submit --summary "Validate checkout schema"` at the child root and sends its native completion report. The review and merge commands run at the parent root.
 
 ```sh
-git status --short --untracked-files=all -- multi-repo-swarm/
-git diff -- multi-repo-swarm/
-git diff --cached -- multi-repo-swarm/
+vmo pr list --json
+vmo integrate validation --dry-run
+vmo integrate validation --cleanup
 ```
 
-New files appear as untracked until you stage them. An unstaged diff only covers files with an index baseline. The plugin never edits ignore rules, stages files, commits or pushes. Ignored paths appear as warnings. Review any exclusions yourself. To opt out, move the directory out of the Git root and review the corresponding changes.
+## Review, reject and recover
 
-## Configuration
+- The first queued PR for this parent goes first. Each PR pins the team checkout and every writable branch and SHA. Uncommitted changes, changed read-only inputs or stale submissions block integration.
+- `vmo pr reject validation --reason "Add the missing test"` records a review decision. A failed integration also records a rejection after successful rollback. Review the returned `send` command before relaying it. The worker keeps its checkout and submits a new PR at the end of the queue.
+- Rebase runs on private worktrees. An optional trusted `verifyCommand` in the parent's config runs there before publication, including during dry runs. It can read candidates and pinned read-only inputs via `VMO_VERIFY_REPOS`. Avoid commands with external side effects. `--skip-checks` skips that command. Each changed repo gets a squash commit by default. `--no-squash` keeps rebased commits.
+- Git cannot update multiple repositories in one transaction. VMO journals progress in SQLite before each update. If the process dies, inspect `vmo integrate --status`, then use `vmo integrate --abort` to restore unchanged candidates and requeue. Divergent or dirty parents require manual reconciliation.
+- `--cleanup` removes safe child mounts after a successful merge. The Orca workspace and Git branches remain. `vmo assign rm validation` retires a pending or safely removable assignment. Check for local changes before removing worktrees in Orca. A removal event cannot restore files deleted by another process.
+- Tool denial depends on the host. Claude Code supports blocking recognized edit tools. Other agents can report calls without enforcing the response. Editor checks apply to explicit saves. Shell commands are outside this guard. The PR checks provide another check on the final Git state.
 
-Copy [the example directory](examples/multi-repo-swarm/) into a Git root for a working example. UTF-8 names, paths, goals and reports are supported. The optional `config.json` defines context sources, observers, lane aliases, `reposDir` and `reposFrom`. Both configuration files support JSON and the common block and inline forms of YAML. JSON takes precedence over `.yaml` and `.yml`. Use JSON for complex values.
+## Storage and migration
 
-- The static list accepts an array or an object with a `repos` array. Entries may be names or objects containing `name`, `path`, `access`, `repo`, `base` and `branch`. On the first edit of a YAML or inline list, the writer saves a JSON copy and leaves the original intact. Later edits use the JSON file. Existing metadata is retained.
-- A `reposFrom` value such as `releases/{release}/release.json` selects a dynamic list relative to the Git root. The variables `{release}`, `{task}` and `{branch}` come from the current branch, including `release/<id>` and `task/<id>/<name>`. A resolved list replaces the static list. The panel names the active source and exposes **Edit static fallback** separately. Edits never rewrite an upstream manifest. When the template cannot resolve or its source is missing, the static list applies.
-- Paths in `sources` and relative observer commands resolve from the configuration directory. Review executable commands before running them in a checkout you did not author. The panel never runs an observer automatically. `context docs`, `context query` and `observe` can run explicitly configured commands with your user permissions. Keep credentials out of shared files and reports.
+The macOS default is `~/Library/Application Support/orca/plugins-data/virtual-monorepo-orchestration/vmo.db`. Set the same absolute `VMO_HOME` directory in the plugin, CLI and setup shell to override it. Use local disk. SQLite owns mounts, assignments, PRs, checkpoints and locks. WAL sidecars are normal. Orca manages its own orchestration database.
 
-```sh
-multi-repo-swarm context overview
-multi-repo-swarm context skills
-multi-repo-swarm context maps
-multi-repo-swarm context docs
-multi-repo-swarm context query "checkout flow"
-multi-repo-swarm observe --module api,web --env staging-a --json |
-  multi-repo-swarm report --kind deploy --file -
-```
+For M1 workspaces, finish old jobs and preserve local work before switching. Copy the static catalog and source settings to `virtual-monorepo/`. Existing worktrees and legacy queue data are not imported automatically. VMO refuses to take over unknown checkouts. Use a clean Run worktree.
 
-Observers receive a JSON object on stdin with `modules`, `env`, `cwd` and `options`. Return JSON with `observedAt`, `modules` and `warnings`. Each observation can include `module`, `status`, `requestedEnv`, `runId`, `buildCommit`, `deployments` and `missing`. The sample returns an explicit gap without issuing any network requests. A successful process or build alone cannot establish which version handled a request.
+## Verify
 
-## Shared test lanes
-
-The **Swarm** tab shows agents and jobs. **Lanes** shows occupancy and recent module observations. **Timeline** shows recent evidence and activity. The plugin embeds a local SQLite queue, or connects to an existing instance via a Unix socket. The CLI starts it on demand. Use the same `MULTI_REPO_SWARM_HOME` (default `~/.multi-repo-swarm`) for all local participants. Runtime state is independent of the repository declarations.
-
-```sh
-multi-repo-swarm plan --target staging-a --hold
-multi-repo-swarm submit --target staging-a --hold --goal "Verify checkout"
-multi-repo-swarm status <job> --wait
-multi-repo-swarm lease <job> --renew
-multi-repo-swarm report --job <job> --summary "Checkout passed, build ID unknown"
-multi-repo-swarm lease <job> --release
-multi-repo-swarm submit --target staging-a -- node smoke.mjs
-multi-repo-swarm list --queue
-multi-repo-swarm logs <job> --follow
-```
-
-Preview is optional. Wait for `held` before manual use. An unattended hold expires. Managed commands run with a lease until their process group exits. Their launch intent is recorded before execution and the receipt follows. A wrapper cannot observe every call inside an arbitrary script. Use `cancel` and `retry` for local jobs. After checking occupancy, `unlock <lane> --reason <text>` allows manual recovery. The lock only coordinates participants using this local service. Alias rules resolve in the submitting repository and the resulting resource keys remain stable while queued.
-
-## Development
-
-```sh
-npm ci --ignore-scripts
-orca plugin types .
-./node_modules/.bin/tsc --noEmit
-npm test
-orca plugin validate .
-orca plugin test .
-orca plugin check .
-```
-
-Tests use disposable Git repositories, a local service and the Orca test host. See [the agent skill](skills/multi-repo-swarm/SKILL.md) and [MIT license](LICENSE).
-
+Run `npm ci`, `orca plugin types .`, `npx tsc --noEmit`, `npm test`, `orca plugin check .` and `orca plugin test .`. Tests use disposable Git repos and SQLite databases. Host tests use Orca's test kit. For the loaded development plugin, request `orca plugin dev request . vmo.snapshot --json`.

@@ -1,182 +1,146 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile, execFileSync } from 'node:child_process';
-import { promisify } from 'node:util';
-import { fileURLToPath } from 'node:url';
 import { assert, mockHost, mountWorker, test } from 'orca/testing';
-import * as main from './worker';
-import type { View } from './protocol';
+import { registerHooks } from './hooks';
+import type { Runtime } from '../lib/runtime.mjs';
 
-const execFileAsync = promisify(execFile);
-const cliBin = fileURLToPath(new URL('../bin/multi-repo-swarm.mjs', import.meta.url));
-
-function initGit(dir: string, branch = 'main') {
-  fs.mkdirSync(dir, { recursive: true });
-  execFileSync('git', ['init', '-q', '-b', branch], { cwd: dir });
-}
-
-test('embedded daemon enables a Git workspace, edits and detects mounted repositories, and serves CLI over Unix socket', async () => {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'multi-repo-swarm-worker-'));
-  const home = path.join(tmp, 'home');
-  const wsDir = path.join(tmp, 'my-workspace');
-  const subRepo = path.join(tmp, 'sub-api');
-  initGit(wsDir, 'main');
-  initGit(subRepo, 'feat/demo');
-
-  const prevUser = process.env.HOME;
-  process.env.HOME = home;
-  const prevHome = process.env.MULTI_REPO_SWARM_HOME;
-  process.env.MULTI_REPO_SWARM_HOME = home;
-  const host = mockHost({
-    settings: { language: 'zh', leaseSeconds: 60, associationWindowSeconds: 120 },
-  });
-  host.respond('workspace.readContext', {
-    workspaceId: 'ws-1',
-    branch: 'main',
-    displayName: 'my-workspace',
-    terminals: [],
-  });
-  host.respond('workspace.list', {
-    workspaces: [
-      { id: 'ws-1', kind: 'worktree', name: 'my-workspace', path: wsDir, branch: 'main', hostId: 'local' },
+test('scopes launch, dispatch and read-only checks to the target local workspace', async () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'vmo-worker-'));
+  const sandbox = fs.realpathSync(temp);
+  const root = path.join(sandbox, 'child');
+  const other = path.join(sandbox, 'ordinary');
+  const types = path.join(root, 'repos/types');
+  const apiRepo = path.join(root, 'repos/api');
+  for (const dir of [
+    other,
+    path.join(root, '.git'),
+    path.join(root, 'virtual-monorepo'),
+    path.join(types, '.git'),
+    path.join(apiRepo, '.git'),
+  ])
+    fs.mkdirSync(dir, { recursive: true });
+  fs.symlinkSync(types, path.join(root, 'linked-types'));
+  const state: Runtime = {
+    expected: false,
+    prs: [],
+    assignments: [],
+    assignment: {
+      name: 'job',
+      parent: sandbox,
+      child: root,
+      state: 'ready',
+      write: ['api'],
+      read: ['types'],
+      runId: null,
+      taskId: null,
+      dispatchId: null,
+    },
+    mounts: [
+      { name: 'api', path: apiRepo, access: 'write', branch: 'feature/one', base: 'a', src: apiRepo },
+      { name: 'types', path: types, access: 'read-only', branch: null, base: 'b', src: types },
     ],
+  };
+  const bindings: unknown[] = [];
+  const removals: string[] = [];
+  const host = mockHost();
+  host.respond('workspace.list', {
+    workspaces: [root, other].map((p, i) => ({
+      id: 'ws' + i,
+      kind: 'worktree',
+      name: path.basename(p),
+      path: p,
+      branch: 'work',
+      hostId: 'local',
+    })),
     truncated: false,
   });
-
-  let setAuto!: (on: boolean) => Promise<void>;
-  let changeLanguage!: (language: string) => Promise<void>;
+  host.respond('workspace.readContext', {
+    workspaceId: 'ws1',
+    displayName: 'ordinary',
+    branch: 'work',
+    terminals: [{ id: 'other' }],
+  });
+  host.respond('terminal.list', { terminals: [{ id: 'restored' }], truncated: false });
   const worker = await mountWorker(
     {
       default(api) {
-        setAuto = (on) => api.settings.set('autoInstallSkill', on);
-        changeLanguage = (language) => api.settings.set('language', language);
-        main.default(api);
+        registerHooks(
+          api,
+          async () => ({
+            async runtime(dir) {
+              assert.equal(dir, root);
+              return state;
+            },
+            async bind(dir, ids) {
+              bindings.push([dir, ids]);
+            },
+            async removed(dir) {
+              removals.push(dir);
+            },
+          }),
+          () => {}
+        );
       },
-      deactivate: main.deactivate,
     },
     { host }
   );
+  const prompt = (terminalId: string, text: string) =>
+    worker.hooks.fire('agent.prompt.before', {
+      agent: 'claude',
+      terminalId,
+      prompt: text,
+      inputKind: 'orchestration',
+    });
   try {
-    const before = (await worker.request('swarm.snapshot')) as View;
-    assert.equal(before.online, true);
-    assert.equal(before.installs?.skill.status, 'installed');
-    assert.equal(before.installs?.cli.status, 'installed');
-    const bin = path.join(home, '.local/bin/multi-repo-swarm');
-    assert.equal(fs.realpathSync(bin), cliBin);
-    await setAuto(false);
-    const off = await worker.request('swarm.snapshot');
-    assert.equal(off.installs?.auto, false);
-    fs.unlinkSync(bin);
-    assert.equal((await worker.request('swarm.snapshot')).installs?.cli.status, 'missing');
-    await setAuto(true);
-    for (let i = 0; i < 60 && !fs.existsSync(bin); i++) await new Promise((resolve) => setTimeout(resolve, 25));
-    assert.equal(fs.realpathSync(bin), cliBin);
-    assert.equal(before.installs?.repo?.status, 'missing');
-    assert.equal(before.language, 'zh');
-    assert.ok(JSON.stringify(host.callsOf('statusBar.update')).includes('协作'));
-    await changeLanguage('en');
-    for (let i = 0; i < 60 && (worker.posts.at(-1)?.payload as View)?.language !== 'en'; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 25));
+    const launch = {
+      agent: 'claude',
+      workspaceId: 'project::' + root,
+      workspaceKind: 'worktree' as const,
+      terminalId: 'child-term',
+      command: 'claude',
+      env: { PATH: '/usr/bin', KEEP: 'one' },
+    };
+    const started = await worker.hooks.fire('agent.launch.before', launch);
+    assert.equal(started.kind, 'continue');
+    if (started.kind === 'continue') {
+      assert.equal(started.event.env.KEEP, 'one');
+      assert.equal(started.event.env.VMO_WORKSPACE_ROOT, root);
+      assert.equal(started.event.env.VMO_WRITE_REPOS, '["api"]');
+      assert.equal(started.event.env.VMO_READONLY_REPOS, '["types"]');
+      assert.ok(started.event.env.PATH.endsWith(path.delimiter + '/usr/bin'));
     }
-    assert.equal((worker.posts.at(-1)?.payload as View)?.language, 'en');
-    assert.ok(JSON.stringify(host.callsOf('statusBar.update')).includes('Swarm: idle'));
-    assert.equal(before.mode, 'embedded');
-    assert.equal(before.workspace?.isGitRepo, true);
-    assert.equal(before.workspace?.isSwarmWorkspace, false);
-
-    // Enable as Swarm Workspace Git from the panel request
-    const root = before.workspace!.path;
-    await assert.rejects(worker.request('swarm.skill.install', { root: subRepo }), /Focused/);
-    const installed = await worker.request('swarm.skill.install', { root });
-    assert.equal(installed.installs?.repo?.status, 'installed');
-    assert.ok(fs.lstatSync(installed.installs!.repo!.path).isFile());
-    fs.appendFileSync(installed.installs!.repo!.path, 'outdated');
-    assert.equal((await worker.request('swarm.snapshot')).installs?.repo?.status, 'outdated');
-    const enabled = await worker.request('swarm.workspace.init', { root });
-    assert.equal(enabled.workspace?.isSwarmWorkspace, true);
-    assert.equal(enabled.workspace?.dirty, true);
-    assert.ok(enabled.workspace?.gitChanges?.includes('?? multi-repo-swarm/config.json'));
-    assert.ok(!('config' in enabled.workspace!));
-    const file = path.join(root, 'multi-repo-swarm', 'repos.json');
-    const readList = () => JSON.parse(fs.readFileSync(file, 'utf8'));
-    await worker.request('swarm.repo.edit', {
-      root,
-      change: { action: 'add', name: 'panel', repoPath: subRepo, access: 'write' },
-    });
-    assert.equal(readList()[0].access, 'write');
-    const changed = await worker.request('swarm.repo.edit', {
-      root,
-      change: { action: 'access', name: 'panel', access: 'read-only' },
-    });
-    assert.equal(readList()[0].access, 'read-only');
-    assert.equal(changed.workspace?.swarmableCount, 0);
-    await worker.request('swarm.repo.edit', { root, change: { action: 'remove', name: 'panel' } });
-    assert.deepEqual(readList(), []);
-    assert.ok(fs.existsSync(path.join(subRepo, '.git')));
-    await assert.rejects(
-      worker.request('swarm.repo.edit', { root: subRepo, change: { action: 'add', name: 'wrong' } })
-    );
-    assert.deepEqual(readList(), []);
-    assert.ok(!fs.existsSync(path.join(subRepo, 'multi-repo-swarm')));
-
-    // Register & mount a business sub-repo via CLI
-    const env = { PATH: process.env.PATH, HOME: home, MULTI_REPO_SWARM_HOME: home };
-    await execFileAsync(process.execPath, [cliBin, 'repo', 'add', 'api', '--path', subRepo, '--json'], {
-      cwd: wsDir,
-      env,
-    });
-
-    const withRepo = (await worker.request('swarm.snapshot')) as View;
-    assert.equal(withRepo.workspace?.swarmableCount, 1);
-    assert.equal(withRepo.workspace?.repos[0].name, 'api');
-    assert.equal(withRepo.workspace?.repos[0].swarmable, true);
-    assert.equal(withRepo.workspace?.repos[0].branch, 'feat/demo');
-
-    await assert.rejects(
-      worker.request('swarm.mount', { root, change: { name: 'api', action: 'unmount' } }),
-      /working branch/
-    );
-    execFileSync('git', ['symbolic-ref', 'HEAD', 'refs/heads/release/1'], { cwd: root });
-    const link = path.join(root, 'repos', 'library');
-    fs.mkdirSync(path.dirname(link));
-    fs.symlinkSync(subRepo, link);
-    const access = await worker.request('swarm.mount', {
-      root,
-      change: { name: 'library', action: 'access', access: 'write' },
-    });
-    assert.equal(access.workspace?.swarmableCount, 2);
-    fs.writeFileSync(path.join(subRepo, 'dirty'), 'test');
-    const unsafe = { name: 'library', action: 'unmount' as const, force: true };
-    await assert.rejects(worker.request('swarm.mount', { root, change: unsafe }), /Uncommitted/);
-    fs.unlinkSync(path.join(subRepo, 'dirty'));
-    await worker.request('swarm.mount', { root, change: unsafe });
-    assert.ok(!fs.existsSync(link));
-    assert.ok(fs.existsSync(subRepo));
-    // Submit a real hold job + report via CLI over Unix socket
-    const { stdout: subOut } = await execFileAsync(
-      process.execPath,
-      [cliBin, 'submit', '--target', 'staging-a', '--hold', '--goal', 'Smoke test embedded worker', '--json'],
-      { cwd: wsDir, env }
-    );
-    const job = JSON.parse(subOut);
-    assert.equal(job.state, 'held');
-    await execFileAsync(process.execPath, [cliBin, 'lease', job.id, '--release', '--json'], { cwd: wsDir, env });
-    host.respond('workspace.list', {
-      workspaces: [{ id: 'ws-1', kind: 'folder', name: 'folder', path: tmp, branch: null, hostId: 'local' }],
-      truncated: false,
-    });
-    const plain = await worker.request('swarm.snapshot');
-    assert.equal(plain.workspace?.isGitRepo, false);
-    await assert.rejects(worker.request('swarm.workspace.init', { root: tmp }));
-    assert.ok(!fs.existsSync(path.join(tmp, 'multi-repo-swarm')));
+    const ordinary = await prompt('other', 'ordinary task');
+    assert.ok(ordinary.kind === 'continue' && ordinary.event.prompt === 'ordinary task');
+    assert.equal((await prompt('child-term', 'missing IDs')).kind, 'deny');
+    const ready = await prompt('restored', 'Task ID: T1\nDispatch ID: D1\nVMO_RUN=R1');
+    assert.ok(ready.kind === 'continue' && ready.event.prompt.includes('read-only types ' + types));
+    assert.deepEqual(JSON.parse(JSON.stringify(bindings)), [
+      [root, { runId: 'R1', taskId: 'T1', dispatchId: 'D1' }],
+    ]);
+    const save = (file: string) =>
+      worker.hooks.fire('editor.save.before', { workspaceId: 'ws0', path: file, text: 'a' });
+    assert.equal((await save('linked-types/new-file')).kind, 'deny');
+    assert.equal((await save(path.join(apiRepo, 'foo'))).kind, 'continue');
+    const edit = (tool: string, input: string | { file_path: string }) =>
+      worker.hooks.fire('agent.tool.before', { agent: 'claude', workspaceId: 'ws0', tool, input });
+    assert.equal((await edit('Edit', { file_path: path.join(types, 'a') })).kind, 'deny');
+    assert.equal((await edit('Read', { file_path: path.join(types, 'a') })).kind, 'continue');
+    assert.equal((await edit('apply_patch', '*** Add File: repos/types/new')).kind, 'deny');
+    state.mounts = state.mounts.filter((m) => m.name !== 'types');
+    assert.equal((await prompt('child-term', 'VMO_TASK=T2 VMO_DISPATCH=D2')).kind, 'deny');
+    state.assignment = null;
+    state.expected = true;
+    assert.equal((await prompt('child-term', 'VMO_TASK=T2 VMO_DISPATCH=D2')).kind, 'deny');
+    state.expected = false;
+    const unassigned = await prompt('child-term', 'status');
+    assert.ok(unassigned.kind === 'continue' && unassigned.event.prompt === 'status');
+    await worker.emit('workspace.removed', { workspaceId: 'ws0', kind: 'worktree', path: root });
+    assert.deepEqual(removals, [root]);
+    assert.deepEqual(worker.refusals, []);
+    assert.deepEqual(worker.logs, []);
   } finally {
     await worker.deactivate();
-    if (prevUser === undefined) delete process.env.HOME;
-    else process.env.HOME = prevUser;
-    assert.ok(fs.existsSync(path.join(home, '.local/bin/multi-repo-swarm')));
-    if (prevHome === undefined) delete process.env.MULTI_REPO_SWARM_HOME;
-    else process.env.MULTI_REPO_SWARM_HOME = prevHome;
-    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(temp, { recursive: true, force: true });
   }
 });
