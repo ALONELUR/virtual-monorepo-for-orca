@@ -126,6 +126,23 @@ test('an explicit base must match a reused branch and is captured for every moun
   assert.equal(mounts(root)[0].base, next);
 });
 
+test('SSH catalog URLs retain local root and host-qualified map lookups', async (t) => {
+  const { root, src, tmp, cfg, change, git } = await fixture(t, undefined, [
+    { name: 'api', repo: 'git@code.example:team/api.git', base: 'main' },
+  ]);
+  git(src, 'remote', 'add', 'origin', 'https://other.example/team/api.git');
+  await assert.rejects(change('mount'), /No local source found/);
+  git(src, 'remote', 'set-url', 'origin', 'https://code.example/team/api.git');
+  await change('mount');
+  assert.equal(mounts(root)[0].src, src);
+  await change('unmount');
+  save(cfg, { sourceMapFiles: ['../map.json'] });
+  save(path.join(tmp, 'map.json'), { 'code.example/team/api': './sources/team/api' });
+  await change('mount');
+  assert.equal(mounts(root)[0].src, src);
+  await change('unmount');
+});
+
 test('map lookup, explicit source and read-only permissions survive independent catalog edits', async (t) => {
   const { tmp, root, src, oid, change, list } = await fixture(
     t,

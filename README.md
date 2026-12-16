@@ -21,15 +21,25 @@ Review Orca's access request before approving the development folder. Changes in
 
 In a local Git repo, run `vmo init --with-orca-setup`. This creates [the catalog and configuration](examples/virtual-monorepo/), adds a root ignore rule for the default mount directory, and creates `orca.yaml`. Existing setup commands are preserved. If one already exists, add `vmo setup` to it. Select **wait-for-setup** for the Orca project. With start-immediately, an agent can launch before setup finishes.
 
-Edit `virtual-monorepo/repos.json` on the default branch. Each entry has a unique name, an access mode and an optional source. Use `sourcePath` for a local checkout, or `repo` for a key in `sourceMapFiles` or a path under `sourceRoots`. Only entries with `autoMount: true` mount by default on unassigned working branches. Explicit assignments replace these defaults. Share the setup, catalog, ignore rules and team context through Git before creating child worktrees.
+Edit `virtual-monorepo/repos.json` on the default branch. Give each repository a unique name, an access mode and a Git URL. Use SSH or HTTPS with credentials managed by Git. Local bare remotes can use absolute `file://` URLs.
+
+Only entries with `autoMount: true` mount by default on unassigned working branches. Explicit assignments replace these defaults. Share the setup, catalog, ignore rules and team context through Git before creating child worktrees.
+
+## Source synchronization
+
+In a linked Run worktree, mounting a URL entry clones it on demand into the primary team checkout's ignored `repos/<name>/` (or configured `reposDir`). Other Runs reuse this checkout. VMO checks the origin and fetches before mounting. It leaves local source branches, edits and existing mounts alone. The panel and CLI share this behavior.
+
+The new mount starts at `--base`, then the catalog's `base`, then the remote default branch, in that order. A missing requested branch or failed fetch stops the mount. To keep a divergent work branch, choose another with `--branch`. A Task uses the exact Run commit captured by `assign` and needs no remote access. Unmounting leaves the persistent clone in place.
+
+For local-only operation, pass `--source <checkout>` or configure `sourcePath`. Short catalog keys still use `sourceMapFiles` and `sourceRoots`. A standalone checkout has no separate primary source directory and uses local lookup only.
 
 ## Run one task
 
 In the coordinator's clean working branch, use `vmo context overview`. Mount a baseline for every requested repo. Check the branch and SHA in `vmo workspace`.
 
 ```sh
-vmo repo mount checkout-api --source ../checkout-api --base main
-vmo repo mount schemas --source ../schemas --access read-only
+vmo repo mount checkout-api
+vmo repo mount schemas --access read-only
 orca orchestration run-create --objective "Update checkout validation" --json
 orca orchestration task-create --spec "Check schema compatibility and update checkout-api" --json
 ```

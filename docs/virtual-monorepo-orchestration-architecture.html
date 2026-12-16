@@ -955,6 +955,7 @@ locks         互斥         key → pid
     { group: '核心引擎 (lib/)', path: 'lib/db.mjs', status: 'new', tag: '新增', desc: '维护 vmo.db 的表结构、唯一索引、SQLite 事务和进程互斥。' },
     { group: '核心引擎 (lib/)', path: 'lib/integrate.mjs', status: 'new', tag: '新增', desc: '串行合入引擎。全量 rebase、冲突全回滚，并自动关联绑定 dispatchId 输出结构化打回载荷与原生 send 命令。' },
     { group: '核心引擎 (lib/)', path: 'lib/mounts.mjs', status: 'keep', tag: '保留', desc: '子仓 worktree 挂载、源仓定位、权限切换与安全卸载。' },
+    { group: '核心引擎 (lib/)', path: 'lib/sources.mjs', status: 'new', tag: '新增', desc: 'Run 首次挂载时将远端仓库 clone 到主工作区的 repos/，后续挂载校验 origin 并 fetch。Task 沿用派工时的 SHA。' },
     { group: '核心引擎 (lib/)', path: 'lib/workspace.mjs', status: 'keep', tag: '保留', desc: 'Git 工作区探测与 virtual-monorepo/ 目录解析，去掉 release/subtask 耦合。' },
     { group: '核心引擎 (lib/)', path: 'lib/pr.mjs', status: 'keep', tag: '保留', desc: '处理 PR 提交、顺序校验、打回和合入检查点。' },
     { group: '核心引擎 (lib/)', path: 'lib/local.mjs & knowledge.mjs & install.mjs', status: 'keep', tag: '保留', desc: '安全 Git 执行器、公共上下文查询、CLI 与 Skill 安装器。' },
