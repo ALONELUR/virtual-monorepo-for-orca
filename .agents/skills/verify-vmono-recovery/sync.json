@@ -1,0 +1,12 @@
+{
+  "base": "7020e00cbcec18406ceab882a6e6fbb11430b3ac",
+  "files": {
+    "lib/transaction.mjs": "05407bafb5b658f7b1ac8da3d0c01972c8591889195c9f0ef2bbf62b9d7ba44e",
+    "lib/integrate.mjs": "54cda012feaee1907d2994715afa5870ddbc29068b870329518f69969c5a8473",
+    "lib/db.mjs": "e31b50125b8e17f5eb33e8d923875b2a05eb306c60adc21381db97256cf84030",
+    "lib/pr.mjs": "ed7d9aad7563acf6009382810d4e7dfcb5ee792caf7c0dca4e9726728d89f113",
+    "lib/local.mjs": "c80395ff698f66a021b1fa1598c0c7f01d1f5e3edda9a81f482feb6be63c018c",
+    "lib/workspace.mjs": "485a7660db9efd2a4a0fba1b980659ec0ea0a38bf6d9db3fe089fa9ba46b7b73",
+    "test/fixture.mjs": "91179e8c8310121e53d91deba07d19a29bf413cd434f3664d527a18ab7c64312"
+  }
+}

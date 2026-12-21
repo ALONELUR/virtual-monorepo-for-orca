@@ -8,7 +8,7 @@ export type WorkspaceInspection = WorkspaceState & {
 
 export function inspectWorkspace(
   targetDir: string,
-  opts?: { displayName?: string }
+  opts?: { displayName?: string; repoNames?: ReadonlySet<string>; includeContext?: boolean }
 ): Promise<WorkspaceInspection | null>;
 export function workspaceState(ws: WorkspaceInspection | null): WorkspaceState | null;
 export function editWorkspace(

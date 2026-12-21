@@ -4,14 +4,14 @@ import path from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-export const bin = fileURLToPath(new URL('../bin/virtual-monorepo-orchestration.mjs', import.meta.url));
+export const bin = fileURLToPath(new URL('../bin/vmono.mjs', import.meta.url));
 
 export function fixture(t) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vmo-flow-')));
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vmono-flow-')));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const env = {
     ...process.env,
-    VMO_HOME: path.join(dir, 'state'),
+    VMONO_HOME: path.join(dir, 'state'),
     HOME: dir,
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_AUTHOR_NAME: 'Test',
@@ -44,20 +44,18 @@ export function fixture(t) {
   const repos = ['api', 'web', 'docs'];
   for (const name of repos) {
     init(name);
-    command(parent, 'repo', 'add', name, '--access', name === 'docs' ? 'read-only' : 'write');
+    command(parent, 'repo', 'add', name);
   }
   git(parent, 'add', '.');
   git(parent, 'commit', '-m', 'team');
   git(parent, 'switch', '-c', 'run');
   const repo = (root, name) => path.join(root, 'repos', name);
   for (const name of repos) command(parent, 'repo', 'mount', name, '--source', path.join(dir, name));
-  function worker(name, bind = true) {
+  function worker(name) {
     const child = path.join(dir, name);
-    command(parent, 'assign', name, '--write', 'api,web', '--read', 'docs', '--task-id', 'task-' + name);
     git(parent, 'worktree', 'add', '-b', 'task/' + name, child);
-    command(child, 'setup');
-    command(child, 'setup');
-    if (bind) command(child, 'bind', '--task', 'task-' + name, '--dispatch', 'dispatch-' + name);
+    command(child, 'mount', 'api', 'web', 'docs', '--from', parent);
+
     return child;
   }
   return { parent, worker, repo, save, git, command, dir, env };

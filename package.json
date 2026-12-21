@@ -1,12 +1,11 @@
 {
-  "name": "virtual-monorepo-orchestration",
-  "version": "2.0.0",
+  "name": "vmono",
+  "version": "3.0.0",
   "type": "module",
   "license": "MIT",
-  "description": "Orca worktree mounts and ordered local pull requests across Git repositories.",
+  "description": "Isolated Git workspaces and recoverable cross-repository pull requests.",
   "bin": {
-    "virtual-monorepo-orchestration": "./bin/virtual-monorepo-orchestration.mjs",
-    "vmo": "./bin/virtual-monorepo-orchestration.mjs"
+    "vmono": "./bin/vmono.mjs"
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",

@@ -2,19 +2,16 @@
   {
     "name": "checkout-api",
     "repo": "git@code.example:team/checkout-api.git",
-    "base": "main",
-    "access": "write"
+    "base": "main"
   },
   {
     "name": "web-client",
     "repo": "https://code.example/team/web-client.git",
-    "path": "repos/web-client",
-    "access": "write"
+    "path": "repos/web-client"
   },
   {
     "name": "schemas",
     "repo": "git@code.example:team/schemas.git",
-    "base": "master",
-    "access": "read-only"
+    "base": "master"
   }
 ]

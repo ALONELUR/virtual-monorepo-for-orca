@@ -21,7 +21,7 @@ function commit(dir, file, body) {
   return head(dir);
 }
 function fixture(t) {
-  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vmo-integration-test-')));
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vmono-integration-test-')));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   return (name, parent = path.join(tmp, name === '.' ? 'context' : name)) => {
     const child = path.join(tmp, name === '.' ? 'child' : 'child-' + name);
@@ -44,7 +44,7 @@ test('squash verifies the entire rebased candidate before moving either real par
   context.head = commit(context.child, 'child.txt', 'child two');
   const current = commit(context.parent, 'parent.txt', 'parent update');
   const verifyCommand =
-    'test "$(cat child.txt)" = "child two" && test "$(cat parent.txt)" = "parent update" && test "$(cat repos/api/child.txt)" = "child one"';
+    'test -n "$VMONO_VERIFY_REPOS" && test "$(cat child.txt)" = "child two" && test "$(cat parent.txt)" = "parent update" && test "$(cat repos/api/child.txt)" = "child one"';
   const plans = await prepare([context, api], { verifyCommand, message: 'task complete' });
   try {
     assert.equal(head(context.parent), current);

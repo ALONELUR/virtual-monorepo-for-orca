@@ -1,21 +1,20 @@
-import { defineCheck } from 'orca/testing';
+import { defineCheck, type CheckScenario } from 'orca/testing';
+import type { View } from './protocol';
 
-export default defineCheck({
-  fresh: { requests: { 'vmo.snapshot': () => ({ language: 'en', updated: 0, agents: [], workspaces: [] }) } },
+const examples = {
+  fresh: { requests: { 'vmono.snapshot': () => ({ language: 'en', updated: 0, workspaces: [] }) } },
   catalog: {
     requests: {
-      'vmo.snapshot': () => ({
+      'vmono.snapshot': () => ({
         language: 'en',
         installs: {
           auto: true,
           skill: { status: 'installed', path: '/tmp/skill' },
-          alias: { status: 'installed', path: '/tmp/vmo' },
-          cli: { status: 'installed', path: '/tmp/cli' },
+          cli: { status: 'installed', path: '/tmp/.local/bin/vmono' },
           repo: { status: 'missing', path: '/tmp/repo-skill' },
         },
         updated: Date.now(),
         workspaces: [],
-        agents: [],
         workspace: {
           path: '/tmp/checkout',
           displayName: 'Checkout',
@@ -23,29 +22,31 @@ export default defineCheck({
           branch: 'main',
           sha: '8a8a8a8319',
           dirty: false,
-          isVmoWorkspace: true,
-          hasVmoDir: true,
-          vmoDir: '/tmp/checkout/virtual-monorepo',
+          isVmonoWorkspace: true,
+          hasVmonoDir: true,
+          vmonoDir: '/tmp/checkout/.vmono',
           staticSource: 'repos.json',
           gitChanges: [],
           ignoredPaths: [],
           errors: [],
           declarations: Array.from({ length: 76 }, (_, i) => ({
-            name: ['web-client', 'backend-api', 'shared-schema'][i] || 'component-' + i,
+            name:
+              ['web-client', 'backend-api', 'shared-schema', 'infrastructure_resource_capacity_controller'][
+                i
+              ] || 'component-' + i,
+            description:
+              i === 3
+                ? 'Manage resource allocation, capacity limits and reservations across all environments.'
+                : 'Checkout component ' + i,
             path: '',
             sourceRepo: 'example/' + (['web-client', 'backend-api', 'shared-schema'][i] || 'component-' + i),
             baseBranch: 'main',
-            access: i === 2 ? ('read-only' as const) : ('write' as const),
           })),
           configSummary: {
             name: 'Checkout',
             file: 'config.json',
-            docs: true,
-            skillsDirs: 2,
-            maps: [],
           },
           reposDir: '/tmp/checkout/repos',
-          writableCount: 0,
           mountedCount: 0,
           repos: [],
         },
@@ -54,13 +55,12 @@ export default defineCheck({
   },
   populated: {
     requests: {
-      'vmo.snapshot': () => ({
+      'vmono.snapshot': () => ({
         language: 'zh' as const,
         installs: {
           auto: true,
           skill: { status: 'installed', path: '/tmp/skill' },
-          alias: { status: 'installed', path: '/tmp/vmo' },
-          cli: { status: 'installed', path: '/tmp/cli' },
+          cli: { status: 'installed', path: '/tmp/.local/bin/vmono' },
           repo: { status: 'missing', path: '/tmp/repo-skill' },
         },
         updated: Date.now(),
@@ -71,32 +71,26 @@ export default defineCheck({
           branch: 'run/checkout',
           sha: 'abcdef123456',
           dirty: false,
-          isVmoWorkspace: true,
-          hasVmoDir: true,
-          vmoDir: '/tmp/workspace-rel-1/virtual-monorepo',
+          isVmonoWorkspace: true,
+          hasVmonoDir: true,
+          vmonoDir: '/tmp/workspace-rel-1/.vmono',
           staticSource: 'repos.json',
-          gitChanges: [' M virtual-monorepo/repos.json'],
+          gitChanges: [' M .vmono/repos.json'],
           ignoredPaths: [],
           errors: [],
-          declarations: [{ name: 'backend-api', path: '', access: 'write' }],
+          declarations: [{ name: 'backend-api', description: '结算接口服务', path: '' }],
           configSummary: {
             name: 'Demo',
             file: 'config.json',
-            docs: true,
-            skillsDirs: 1,
-            maps: ['services'],
           },
           reposDir: '/tmp/workspace-rel-1/repos',
-          writableCount: 2,
           mountedCount: 3,
           repos: [
             {
               name: 'backend-api',
               path: '/tmp/workspace-rel-1/repos/backend-api',
               mounted: true,
-              access: 'write',
-              writable: true,
-              branch: 'feat/rel-1',
+              branch: 'vmono/rel-1',
               sha: '1111aaaa2222',
               dirty: false,
             },
@@ -104,9 +98,7 @@ export default defineCheck({
               name: 'web-client',
               path: '/tmp/workspace-rel-1/repos/web-client',
               mounted: true,
-              access: 'write',
-              writable: true,
-              branch: 'feat/rel-1',
+              branch: 'vmono/rel-1',
               sha: '3333bbbb4444',
               dirty: true,
             },
@@ -114,9 +106,6 @@ export default defineCheck({
               name: 'shared-schema',
               path: '/tmp/workspace-rel-1/repos/shared-schema',
               mounted: true,
-              access: 'read-only',
-              writable: false,
-              reason: 'read-only',
               branch: 'main',
               sha: '5555cccc6666',
               dirty: false,
@@ -125,26 +114,87 @@ export default defineCheck({
               name: 'worker-svc',
               path: '/tmp/workspace-rel-1/repos/worker-svc',
               mounted: false,
-              access: 'write',
-              writable: false,
               reason: 'not-mounted',
               branch: null,
               sha: null,
               dirty: null,
-              devBranch: 'feat/rel-1',
+              devBranch: 'vmono/rel-1',
             },
           ],
         },
         workspaces: [],
-        agents: [{ agent: 'codex', state: 'working', title: 'Backend worker' }],
+        prs: [
+          {
+            id: 12,
+            summary: '同步接口与客户端',
+            state: 'open',
+            created: Date.now(),
+            source: '/tmp/checkout/feature',
+            target: '/tmp/workspace-rel-1',
+            previousPr: 10,
+            origin: { dispatchId: 'ctx_demo' },
+            slices: ['.', 'backend-api', 'web-client'].map((name) => ({
+              name,
+              branch: 'feature',
+              base: '1111111',
+              head: '2222222',
+            })),
+          },
+        ],
         runtime: {
-          expected: false,
-          assignment: null,
           mounts: [],
-          prs: [],
-          assignments: [],
         },
       }),
+    },
+  },
+} satisfies Record<string, CheckScenario>;
+
+const worktrees: NonNullable<View['worktrees']> = [
+  {
+    name: 'Checkout',
+    path: '/tmp/checkout',
+    branch: 'main',
+    current: false,
+    primary: true,
+    mountedCount: 0,
+  },
+  {
+    name: 'Release checkout',
+    path: '/tmp/workspace-rel-1',
+    branch: 'run/checkout',
+    current: true,
+    primary: false,
+    mountedCount: 3,
+  },
+  {
+    name: 'Shared checkout schema review',
+    path: '/tmp/orca/workspaces/checkout/shared-checkout-schema-review',
+    branch: 'feature/reconcile-checkout-schema',
+    current: false,
+    primary: false,
+    mountedCount: 1,
+  },
+];
+
+const worktreeTab = { plugin: { 'navigation-tab': 'Worktree' } };
+
+export default defineCheck({
+  ...examples,
+  worktrees: {
+    persisted: worktreeTab,
+    requests: { 'vmono.snapshot': () => ({ ...examples.populated.requests['vmono.snapshot'](), worktrees }) },
+  },
+  'worktrees-en': {
+    theme: 'light',
+    persisted: worktreeTab,
+    requests: {
+      'vmono.snapshot': () => ({ ...examples.populated.requests['vmono.snapshot'](), language: 'en', worktrees }),
+    },
+  },
+  'worktrees-empty': {
+    persisted: worktreeTab,
+    requests: {
+      'vmono.snapshot': () => ({ ...examples.catalog.requests['vmono.snapshot'](), worktrees: [] }),
     },
   },
 });

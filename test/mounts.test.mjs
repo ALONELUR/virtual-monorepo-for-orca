@@ -4,13 +4,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { changeMount } from '../lib/mounts.mjs';
 import { initWorkspace, inspectWorkspace, removeRepo } from '../lib/workspace.mjs';
-import { mounts, run } from '../lib/db.mjs';
+import { mounts, putMount } from '../lib/db.mjs';
 import { installSkill, userInstall } from '../lib/install.mjs';
 
-const id = 'virtual-monorepo-orchestration';
+const id = 'vmono';
 const skillDir = fileURLToPath(new URL('../skills/' + id, import.meta.url));
 const save = (file, value) => fs.writeFileSync(file, JSON.stringify(value));
 async function fixture(
@@ -18,13 +18,13 @@ async function fixture(
   config = { sourceRoots: ['../sources'] },
   repos = [{ name: 'api', repo: 'team/api', base: 'main' }]
 ) {
-  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vmo-mount-')));
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vmono-mount-')));
   t.after(() => fs.rmSync(tmp, { force: true, recursive: true }));
-  const previous = process.env.VMO_HOME;
-  process.env.VMO_HOME = path.join(tmp, 'runtime');
+  const previous = process.env.VMONO_HOME;
+  process.env.VMONO_HOME = path.join(tmp, 'runtime');
   t.after(() => {
-    if (previous === undefined) delete process.env.VMO_HOME;
-    else process.env.VMO_HOME = previous;
+    if (previous === undefined) delete process.env.VMONO_HOME;
+    else process.env.VMONO_HOME = previous;
   });
   const root = path.join(tmp, 'workspace'),
     src = path.join(tmp, 'sources/team/api');
@@ -58,12 +58,13 @@ async function fixture(
   commit('fixture');
   const oid = git(src, 'rev-parse', 'HEAD');
   await initWorkspace(root);
-  const cfg = path.join(root, 'virtual-monorepo/config.json'),
-    list = path.join(root, 'virtual-monorepo/repos.json');
+  const cfg = path.join(root, '.vmono/config.json'),
+    list = path.join(root, '.vmono/repos.json');
+  fs.writeFileSync(path.join(root, '.gitignore'), '/' + (config.reposDir || 'repos') + '/\n');
   save(cfg, config);
   save(list, repos);
-  const change = (action, args = {}, internal = false) =>
-    changeMount(root, { name: 'api', action, ...args }, root, internal);
+  const change = (action, args = {}) =>
+    changeMount(root, { name: 'api', action, ...args }, root);
   return {
     tmp,
     root,
@@ -85,10 +86,10 @@ test('real worktrees preserve source edits, record a base SHA, and protect dirty
   await assert.rejects(change('mount', { branch: 'main' }), /already checked out/);
   await assert.rejects(change('mount', { base: 'unknown' }), /No local base/);
   const ws = await change('mount');
-  assert.equal(ws.repos[0].branch, 'vmo/feature-sprint/api');
-  assert.equal(ws.writableCount, 1);
+  assert.equal(ws.repos[0].branch, 'vmono/feature-sprint/api');
+  assert.equal(ws.mountedCount, 1);
   assert.deepEqual(mounts(root), [
-    { name: 'api', access: 'write', branch: ws.repos[0].branch, base: oid, src, path: dest },
+    { name: 'api', branch: ws.repos[0].branch, base: oid, src, path: dest },
   ]);
   assert.equal(fs.readFileSync(path.join(dest, 'notes.txt'), 'utf8'), 'test\n');
   await assert.rejects(change('mount'), /already exists/);
@@ -120,45 +121,64 @@ test('an explicit base must match a reused branch and is captured for every moun
   const reused = await change('mount', { branch });
   assert.equal(reused.repos[0].sha, oid);
   await change('unmount');
-  const detached = await change('mount', { access: 'read-only', base: next });
-  assert.equal(detached.repos[0].sha, next);
-  assert.equal(detached.repos[0].branch, 'detached');
+  const fresh = await change('mount', { base: next });
+  assert.equal(fresh.repos[0].sha, next);
+  assert.equal(fresh.repos[0].branch, 'vmono/feature-sprint/api');
   assert.equal(mounts(root)[0].base, next);
 });
 
-test('SSH catalog URLs retain local root and host-qualified map lookups', async (t) => {
-  const { root, src, tmp, cfg, change, git } = await fixture(t, undefined, [
-    { name: 'api', repo: 'git@code.example:team/api.git', base: 'main' },
-  ]);
-  git(src, 'remote', 'add', 'origin', 'https://other.example/team/api.git');
-  await assert.rejects(change('mount'), /No local source found/);
-  git(src, 'remote', 'set-url', 'origin', 'https://code.example/team/api.git');
-  await change('mount');
-  assert.equal(mounts(root)[0].src, src);
+test('old detached checkouts are not switched or discarded during an upgrade', async (t) => {
+  const { root, src, dest, git, change, oid, commit } = await fixture(t);
+  git(src, 'worktree', 'add', '--detach', dest, oid);
+  putMount(root, { name: 'api', branch: null, access: 'read-only', base: oid, path: dest, src });
+  const ws = await inspectWorkspace(root);
+  assert.equal(ws.repos[0].reason, 'drift');
+  assert.equal(git(dest, 'branch', '--show-current'), '');
+  assert.ok(!('access' in mounts(root)[0]));
+  commit('later');
+  git(dest, 'switch', '--detach', 'main');
+  await assert.rejects(change('unmount'), /Preserving detached changes/);
+  assert.equal(git(dest, 'rev-parse', 'HEAD'), git(src, 'rev-parse', 'HEAD'));
+  git(dest, 'switch', '--detach', oid);
   await change('unmount');
-  save(cfg, { sourceMapFiles: ['../map.json'] });
-  save(path.join(tmp, 'map.json'), { 'code.example/team/api': './sources/team/api' });
-  await change('mount');
-  assert.equal(mounts(root)[0].src, src);
-  await change('unmount');
+  const remounted = await change('mount', { base: oid });
+  assert.equal(remounted.repos[0].branch, 'vmono/feature-sprint/api');
+  assert.equal(remounted.repos[0].sha, oid);
 });
 
-test('map lookup, explicit source and read-only permissions survive independent catalog edits', async (t) => {
+test('URL entries cannot switch to a different local Git database through source maps', async (t) => {
+  const { root, src, tmp, cfg, change, git, dest, list } = await fixture(t);
+  const remote = path.join(tmp, 'origin.git');
+  git(tmp, 'clone', '--bare', src, remote);
+  const url = pathToFileURL(remote).href;
+  save(list, [{ name: 'api', repo: url, base: 'main' }]);
+  git(src, 'remote', 'add', 'origin', url);
+  save(cfg, { sourceMapFiles: ['../map.json'] });
+  save(path.join(tmp, 'map.json'), { api: './sources/team/api' });
+  await assert.rejects(change('mount', { source: src }), /primary clone/);
+  await change('mount');
+  assert.equal(mounts(root)[0].src, dest);
+  assert.equal(git(dest, 'remote', 'get-url', 'origin'), url);
+  await change('unmount');
+  assert.ok(fs.statSync(path.join(dest, '.git')).isDirectory());
+  git(dest, 'remote', 'set-url', 'origin', pathToFileURL(src).href);
+  await assert.rejects(change('mount'), /origin mismatch/);
+  assert.equal(mounts(root).length, 0);
+});
+
+test('map lookup and explicit sources use work branches even with obsolete catalog fields', async (t) => {
   const { tmp, root, src, oid, change, list } = await fixture(
     t,
     { sourceMapFiles: ['../map.json'], reposDir: 'work/checkouts' },
     [{ name: 'api', repo: 'team/api', access: 'read-only' }, { name: 'lib' }]
   );
   save(path.join(tmp, 'map.json'), { 'team/api': './sources/team/api' });
-  await assert.rejects(change('mount', { access: 'write' }), /does not allow write/);
-  await change('mount');
+  const ws = await change('mount');
+  assert.ok(!('access' in mounts(root)[0]));
+  assert.equal(ws.repos[0].branch, 'vmono/feature-sprint/api');
   assert.equal(mounts(root)[0].base, oid);
-  await assert.rejects(change('access', { access: 'write' }), /does not allow write/);
   save(list, [{ name: 'api' }, { name: 'lib' }]);
-  await assert.rejects(change('access', { access: 'write' }), /mounted work branch/);
   await change('mount', { name: 'lib', source: src, branch: 'feature/lib' });
-  await change('access', { name: 'lib', access: 'read-only' });
-  assert.equal((await change('access', { name: 'lib', access: 'write' })).writableCount, 1);
   assert.equal((await removeRepo(root, 'api')).mountedCount, 2);
   assert.equal((await change('unmount')).mountedCount, 1);
 });
@@ -186,79 +206,58 @@ test('externally created checkouts and symlinks never become managed mounts', as
   assert.equal(fs.existsSync(path.join(dest, '.git')), true);
 });
 
-test('default branches and managed assignment children reject manual mount changes', async (t) => {
-  const { root, git, change, commit } = await fixture(t);
-  git(root, 'symbolic-ref', 'HEAD', 'refs/heads/main');
-  await assert.rejects(change('mount'), /working branch/);
-  git(root, 'symbolic-ref', 'HEAD', 'refs/heads/develop');
-  git(root, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/develop');
-  // The default remote branch needs a local tip to resolve.
-  commit('default branch', root, 'develop');
-  git(root, 'update-ref', 'refs/remotes/origin/develop', git(root, 'rev-parse', 'HEAD'));
-  await assert.rejects(change('mount'), /working branch/);
-  git(root, 'switch', '-qc', 'child');
-  run(
-    "INSERT INTO assignments(project,name,parent,child,spec,state) VALUES(?,?,?,?,?,'setting-up')",
-    root,
-    'feature',
-    root,
-    root,
-    '{}'
-  );
-  await assert.rejects(change('mount'), /Assignment manages/);
-  const ready = await change('mount', { branch: 'feature/child' }, true);
-  assert.equal(ready.mountedCount, 1);
-  await assert.rejects(change('access', { access: 'read-only' }), /Assignment manages/);
-  await assert.rejects(change('unmount'), /Assignment manages/);
-  assert.equal((await change('unmount', {}, true)).mountedCount, 0);
-});
-
-test('setup resumes an exact managed checkout and cleanup removes only its missing worktree registration', async (t) => {
-  const { root, src, dest, oid, tmp, git, change } = await fixture(t);
-  const branch = 'feature/assigned',
-    spec = { branch, base: oid, source: src, access: 'write' };
-  run(
-    "INSERT INTO assignments(project,name,parent,child,spec,state) VALUES(?,?,?,?,?,'setting-up')",
-    root,
-    'task',
-    root,
-    root,
-    '{}'
-  );
-  fs.mkdirSync(path.dirname(dest));
-  const foreign = path.join(tmp, 'foreign');
-  git(tmp, 'clone', '-q', '--local', src, foreign);
-  git(foreign, 'worktree', 'add', '-qb', branch, dest, oid);
-  await assert.rejects(change('mount', spec, true), /Not a linked Git worktree/);
-  git(foreign, 'worktree', 'remove', dest);
-  git(src, 'worktree', 'add', '-qb', branch, dest, oid);
-  await assert.rejects(change('mount', { ...spec, branch: 'different' }, true), /differs/);
-  fs.writeFileSync(path.join(dest, 'extra'), 'keep');
-  await assert.rejects(change('mount', spec, true), /differs/);
-  fs.unlinkSync(path.join(dest, 'extra'));
-  assert.equal((await change('mount', spec, true)).mountedCount, 1);
-  assert.equal((await change('mount', spec, true)).mountedCount, 1);
-  assert.equal(mounts(root).length, 1);
+test('unmount prunes stale registration when a checkout was removed', async (t) => {
+  const { root, git, change, dest, src } = await fixture(t);
+  await change('mount');
   fs.rmSync(dest, { recursive: true });
-  assert.equal((await change('unmount', {}, true)).mountedCount, 0);
+  assert.equal((await change('unmount')).mountedCount, 0);
   assert.ok(!git(src, 'worktree', 'list', '--porcelain').includes(dest));
   assert.deepEqual(mounts(root), []);
+});
+
+test('a same-SHA checkout from another clone cannot be adopted or removed', async (t) => {
+  const { src, dest, oid, tmp, git, change } = await fixture(t);
+  const foreign = path.join(tmp, 'foreign');
+  git(tmp, 'clone', '-q', '--local', src, foreign);
+  await change('mount');
+  git(src, 'worktree', 'move', dest, dest + '-saved');
+  git(foreign, 'worktree', 'add', '--detach', dest, oid);
+  await assert.rejects(change('mount'), /invalid mount|already exists/);
+  await assert.rejects(change('unmount'), /Not a linked Git worktree/);
+  assert.ok(fs.existsSync(dest));
+});
+
+test('the panel can install the CLI and global Skill independently', async (t) => {
+  const { tmp } = await fixture(t);
+  const cliOnly = userInstall({ home: tmp, write: true, writeSkill: false });
+  assert.equal(cliOnly.cli.status, 'installed');
+  assert.equal(cliOnly.skill.status, 'missing');
+  const skillOnly = userInstall({ home: path.join(tmp, 'other'), writeSkill: true });
+  assert.equal(skillOnly.skill.status, 'installed');
+  assert.equal(skillOnly.cli.status, 'missing');
 });
 
 test('user installation creates idempotent links and preserves unrelated files', async (t) => {
   const { tmp } = await fixture(t);
   assert.equal(userInstall({ home: tmp }).skill.status, 'missing');
   const install = () => userInstall({ home: tmp, write: true });
-  const { cli, skill, alias } = install();
+  const { cli, skill } = install();
   assert.equal(fs.realpathSync(skill.path), fs.realpathSync(skillDir));
   assert.equal(path.basename(cli.path), id);
-  assert.equal(path.basename(alias.path), 'vmo');
   const ino = fs.lstatSync(skill.path).ino;
-  assert.deepEqual(install(), { cli, skill, alias });
+  assert.deepEqual(install(), { cli, skill });
   assert.equal(fs.lstatSync(skill.path).ino, ino);
   fs.unlinkSync(cli.path);
   fs.symlinkSync('absent', cli.path);
+  assert.equal(install().cli.status, 'conflict');
+  assert.equal(fs.readlinkSync(cli.path), 'absent');
+  const previous = path.join(tmp, 'previous-plugin');
+  fs.mkdirSync(previous);
+  save(path.join(previous, 'orca-plugin.json'), { id: 'virtual-monorepo' });
+  fs.unlinkSync(cli.path);
+  fs.symlinkSync(path.join(previous, 'bin', id + '.mjs'), cli.path);
   assert.equal(install().cli.status, 'installed');
+  assert.equal(fs.realpathSync(cli.path), fileURLToPath(new URL('../bin/vmono.mjs', import.meta.url)));
   fs.unlinkSync(skill.path);
   fs.symlinkSync(tmp, skill.path);
   fs.unlinkSync(cli.path);

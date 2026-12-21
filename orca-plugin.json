@@ -1,9 +1,9 @@
 {
   "manifestVersion": 2,
-  "id": "virtual-monorepo-orchestration",
-  "name": "Virtual Monorepo Orchestration",
-  "version": "2.0.0",
-  "description": "Manage repository mounts and review Orca worker assignments and pull requests.",
+  "id": "virtual-monorepo",
+  "name": "Virtual Monorepo",
+  "version": "3.0.0",
+  "description": "Mount local Git worktrees, review cross-repository diffs and recover interrupted merges.",
   "engines": {
     "orca": ">=1.4.248"
   },
@@ -24,8 +24,8 @@
     ],
     "panels": [
       {
-        "id": "virtual-monorepo-orchestration",
-        "title": "Virtual Monorepo Orchestration",
+        "id": "virtual-monorepo",
+        "title": "Virtual Monorepo",
         "icon": "layers",
         "entry": "src/panel.tsx",
         "ui": "components"
@@ -35,8 +35,8 @@
       {
         "key": "autoInstallSkill",
         "type": "boolean",
-        "title": "Auto-install skill and CLI / \u81ea\u52a8\u5b89\u88c5\u6280\u80fd\u4e0e\u547d\u4ee4\u884c\u5de5\u5177",
-        "default": true
+        "title": "Auto-install vmono CLI / 自动安装 vmono 命令行工具",
+        "default": false
       },
       {
         "key": "language",
@@ -52,18 +52,6 @@
     "hooks": [
       {
         "event": "agent.launch.before",
-        "onError": "pass"
-      },
-      {
-        "event": "agent.prompt.before",
-        "onError": "pass"
-      },
-      {
-        "event": "agent.tool.before",
-        "onError": "pass"
-      },
-      {
-        "event": "editor.save.before",
         "onError": "pass"
       }
     ]

@@ -1,36 +1,35 @@
 import type { Runtime } from '../lib/runtime.mjs';
-export type Access = 'read-only' | 'write';
 export type Language = 'en' | 'zh';
 export type Declaration = {
   name: string;
+  description?: string;
   path: string;
-  access: Access;
   sourceRepo?: string;
   baseBranch?: string;
 };
 export type RepoEdit = {
-  action: 'add' | 'edit' | 'remove' | 'access' | 'toggle';
+  action: 'add' | 'edit' | 'remove';
   name: string;
   previousName?: string;
   repoPath?: string;
-  access?: Access;
+  url?: string;
+  base?: string;
 };
 
-export type MountChange = { action: 'mount' | 'unmount' | 'access'; name: string; access?: Access };
+export type MountChange = { action: 'mount' | 'unmount'; name: string; from?: string; base?: string };
 export type Installation = {
   status: 'missing' | 'installed' | 'outdated' | 'error' | 'conflict';
   path: string;
   ignored?: boolean;
   code?: string;
 };
-export type UserInstall = { skill: Installation; cli: Installation; alias: Installation };
+export type UserInstall = { skill: Installation; cli: Installation };
 export type RepoEntry = {
   localMount?: boolean;
+  base?: string;
   name: string;
   path: string;
   mounted: boolean;
-  access: 'write' | 'read-only';
-  writable: boolean;
   reason?: string | null;
   branch: string | null;
   sha: string | null;
@@ -47,9 +46,9 @@ export type WorkspaceState = {
   branch: string | null;
   sha: string | null;
   dirty: boolean | null;
-  isVmoWorkspace: boolean;
-  hasVmoDir: boolean;
-  vmoDir: string | null;
+  isVmonoWorkspace: boolean;
+  hasVmonoDir: boolean;
+  vmonoDir: string | null;
   staticSource: string;
   gitChanges: string[] | null;
   ignoredPaths: string[];
@@ -58,16 +57,43 @@ export type WorkspaceState = {
   configSummary: {
     name: string | null;
     file: string | null;
-    skillsDirs: number;
-    maps: string[];
-    docs: boolean;
   };
   reposDir: string;
   repos: RepoEntry[];
-  writableCount: number;
   mountedCount: number;
 };
 
+export type PR = {
+  id: number;
+  source: string;
+  target: string;
+  summary: string;
+  state: string;
+  created: number;
+  origin?: Record<string, string> | null;
+  previousPr?: number | null;
+  rejection?: { reason: string; repo?: string; files?: string[] } | null;
+  results?: { name: string; before: string; after: string }[] | null;
+  slices: { name: string; branch: string; base: string; head: string }[];
+};
+export type Intent = {
+  root: string;
+  action: 'diff' | 'create' | 'preview' | 'merge' | 'close' | 'reject' | 'resume' | 'abort';
+  id?: number;
+  target?: string;
+  repos?: string[];
+  summary?: string;
+  reason?: string;
+};
+export type Review = { message?: string; files?: { name: string; stat: string; patch: string }[] };
+export type WorktreeEntry = {
+  name: string;
+  path: string;
+  branch: string | null;
+  primary: boolean;
+  current: boolean;
+  mountedCount: number;
+};
 export type View = {
   installs?: UserInstall & { repo?: Installation; auto: boolean };
   language: Language;
@@ -75,18 +101,22 @@ export type View = {
   workspace?: WorkspaceState | null;
   runtime?: Runtime;
   workspaces: { name: string; path: string }[];
-  agents: { agent: string; state: string; title?: string | null }[];
+  worktrees?: WorktreeEntry[];
+  worktreeError?: string;
+  prs?: PR[];
+  recovery?: { pr: number; phase: string; target: string } | null;
 };
 
 declare module 'orca' {
   interface PluginRequests {
-    'vmo.snapshot': { output: View };
-    'vmo.workspace.init': { input: { root: string }; output: View };
-    'vmo.skill.install': { input: { root: string }; output: View };
-    'vmo.mount': { input: { root: string; change: MountChange }; output: View };
-    'vmo.repo.edit': { input: { root: string; change: RepoEdit }; output: View };
+    'vmono.snapshot': { output: View };
+    'vmono.pr': { input: Intent; output: Review };
+    'vmono.workspace.init': { input: { root: string }; output: View };
+    'vmono.skill.install': { input: { root: string; scope: 'global' | 'repo' }; output: View };
+    'vmono.mount': { input: { root: string; change: MountChange }; output: View };
+    'vmono.repo.edit': { input: { root: string; change: RepoEdit }; output: View };
   }
   interface PluginPanelEvents {
-    'vmo.changed': View;
+    'vmono.changed': View;
   }
 }
