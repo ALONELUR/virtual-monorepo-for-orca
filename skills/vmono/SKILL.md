@@ -1,28 +1,44 @@
 ---
 name: vmono
-description: 在配置了 .vmono/ 的 Git 工作区准备跨仓挂载、审阅本地多仓 PR、合入或恢复中断。适用于手工工作树和 Orca 派工。
+description: Mount repositories in a configured .vmono workspace, submit or review a local cross-repository PR, and recover interrupted merges. Works with Git worktrees and Orca tasks.
 ---
 
-# 多仓工作区与本地 PR
+# Virtual Monorepo
 
-使用 Virtual Monorepo 的 `vmono` 命令。未安装时用 `node /绝对路径/vmono/bin/vmono.mjs`。
+Use `vmono` or `node /absolute/path/to/bin/vmono.mjs`. Follow the project's acceptance criteria. In Orca, use native orchestration for task dependencies, communication and worker lifecycle.
 
-## 什么时候用
+## Start in the assigned worktree
 
-多个仓的改动要作为一次交付审阅，或需要隔离、复用一组确定的源码版本时使用。任务拆分、依赖、消息和 Worker 生命周期遵循原生 /orchestration。业务验收条件由项目提供。
+1. Read the project's AGENTS.md. In a group, enter the intended Git member. Run `vmono status --json` and check the root path, branch, mounts and errors. Respect review-only requests. Do not write files or create a PR for a read-only review.
+2. Use the assigned tree or create one with Orca or Git as requested. Keep Orca's default worktree layout. The primary tree holds one clone per URL under `repos/` or the configured `reposDir`. Development trees use linked worktrees. Sidebar ancestry does not select child commits.
+3. Mount only the repositories needed. `vmono setup` fills missing `autoMount` entries. Other mounts can be added at any time.
 
-## 准备
+| Starting point | Command |
+| --- | --- |
+| Catalog defaults | `vmono mount api web` |
+| Committed HEADs from a sibling | `vmono mount api web --from DIR` |
+| Explicit branch or SHA | `vmono mount api --base REF` |
 
-1. 遵守 Orca 原生目录规定。用 Orca 创建工作树，保留主仓与关联工作树的默认位置。组目录下进入实际 Git 成员根目录。先读项目 AGENTS.md 和 `vmono status --json`，确认路径、分支和错误。每个目录项只在主工作树的 `repos/<name>`（或配置的 `reposDir`）保留一份普通 clone。开发使用关联工作树。
-2. 先用 Orca 或 Git 创建工作树，按任务选择公共仓的起始提交。侧边栏父子关系不决定子仓版本。默认无需等待 setup；`vmono setup` 仅补齐目录中明确要求自动挂载的仓。
-3. 按需执行 `vmono mount api web`，关联工作树中的每个子仓都有自己的工作分支。默认按每个子仓配置取基准。要继承其他工作树已挂载的子仓提交，加 `--from DIR`，只取已提交的 HEAD。要选分支或 SHA，加 `--base REF`。两者互斥。来源缺仓时先核实所需基线，禁止自行换成默认版本。中途可以补挂；批量失败时查 `vmono status --json`，只重试未完成项。核对实际分支和 SHA。
-4. 按任务约定修改文件。仅要求审阅时，不写文件、不建 PR。完成时报告实际路径、分支、SHA 和验证证据。
+Do not combine `--from` with `--base` or `--source`. If the source lacks a requested mount, resolve the intended baseline before proceeding. After a partial failure, check status and retry only missing mounts. Confirm each working branch and SHA.
 
-## 交付
+## Submit from the source
 
-- 由发起 PR 的 Agent 按任务选择交付仓库，逐仓核对待交付的提交历史，包括从其他树继承的提交。只对选中子仓要求两端同源、有效挂载且工作区干净。未选的仓库不会合入。
-- 从源树执行 `vmono pr create --target DIR --repo api --repo web --summary TEXT`。每个交付仓写一次 `--repo NAME`，交付公共仓时显式加入 `--repo .`。至少选一个仓。检查返回的 `slices` 是否与预期一致。也可明确指定 `--source DIR`。已知来源时可附 `--dispatch ID`。记录编号并通过原生渠道回报。Worker 回报本身不会代为创建 PR。
-- 在目标树用 `vmono pr list` 找到编号，核对 `pr show ID`、`pr diff ID`、各仓 SHA 与目标验证命令。执行 `pr merge ID --dry-run`，通过评审和项目门禁后按指定次序 `pr merge ID`。需要保留提交历史时加 `--no-squash`。核对 merged 及每仓 before/after，随后再消费新基线。
-- 需要返工时在目标树 `pr reject ID --reason TEXT`，把 PR 编号、冲突文件与证据返回原作者。在原源树提交修订后重新创建，核对 previousPr。放弃请求时 `pr close ID`。遇到不确定结果先查原记录。
-- 中断后先在目标树 `vmono recovery status`。检查两端未被外部改写，确定继续后用 `recovery resume`。需要撤销时用 `recovery abort`。若回滚停下，保留现场并报告具体仓与 SHA。多个 Git 仓只能保证可恢复的一致性。
-- 获准清理后先在源树执行 `vmono cleanup`，再通过原生流程移除工作树。保留主副本、活跃 PR 和未合入内容。远端推送、发布与部署须单独确认授权。
+Review the commits to deliver, including inherited history. Select each repository explicitly. Selected child repositories must be clean, mounted on both sides and backed by the same Git repository. Unselected changes stay local.
+
+```sh
+vmono pr create --target DIR --repo api --repo web --summary "Update checkout"
+```
+
+Include `--repo .` for root changes. Select at least one repository. Optional `--source DIR` identifies the source. Use `--dispatch ID` for known provenance. Check the returned `slices`. Report the PR number, paths, branches, SHAs and validation evidence through the task's native channel. A worker completion message alone creates no PR.
+
+## Review from the target
+
+- Find the ID with `vmono pr list`. Check `vmono pr show ID`, `vmono pr diff ID`, the selected commits and the target's verification command. Preview also runs this command with local user permissions.
+- Run `vmono pr merge ID --dry-run`. After review and project checks, merge in the requested order with `vmono pr merge ID`. Add `--no-squash` to both commands when preserving rebased history. Verify `merged` and each result's before and after SHA before using the new baseline.
+- For revisions, use `vmono pr reject ID --reason TEXT` and report conflicts and evidence. Commit fixes in the original source tree and submit again. Check `previousPr`. To withdraw, use `vmono pr close ID`. After ambiguous failures, inspect the existing record first.
+
+## Recover and clean up
+
+Inspect `vmono recovery status` from either tree. Check both trees for external changes. Only the target can run `vmono recovery resume` to continue or `vmono recovery abort` to reverse this attempt. Once rollback begins, only abort can continue. If blocked, preserve the checkout and report the repository and SHA. Independent repositories can temporarily expose mixed versions.
+
+When authorized, run `vmono cleanup` at the source. Stop on refusal. It checks files and commits only in linked child worktrees. Before removal, review root commits and run `git status --porcelain --ignored --untracked-files=all` in the source root. Preserve primary clones and back up needed files outside the worktree. Git can delete ignored files without `--force`. Remote pushes, publication and deployment require separate authorization.

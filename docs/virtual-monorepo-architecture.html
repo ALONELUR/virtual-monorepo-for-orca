@@ -1,35 +1,143 @@
 <!doctype html>
-<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Virtual Monorepo · 本地跨仓交付</title>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inside a local merge · Virtual Monorepo</title>
 <style>
-*{box-sizing:border-box}body{margin:auto;max-width:1100px;padding:4vw;background:#f4f6f4;color:#172f32;font:16px/1.7 system-ui,sans-serif}header,section{border:1px solid #dce4df;padding:clamp(16px,3vw,38px);border-radius:20px;background:white;margin-bottom:20px}header{background:#143d3c;color:#f3fffc}strong,code,small{font:600 .86em/1.6 ui-monospace,monospace;color:#117560}small{color:#96dbc8;letter-spacing:.14em}h1,h2,h3,p{margin:.3em 0}h1{font-size:clamp(27px,4vw,48px)}h2{font-size:22px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(225px,100%),1fr));gap:14px}.grid div,aside{padding:18px;background:#eef6f2;border-radius:12px;overflow-wrap:anywhere}.scroll{overflow:auto}svg{min-width:690px;width:100%;font-size:15px;fill:#123e3d}path{fill:none;stroke:#187760;stroke-width:2;marker-end:url(#arr)}.dots{stroke:#c9d7d4;stroke-dasharray:5 5}rect{fill:#e4f3ec;rx:8}text{text-anchor:middle}.warn,aside{background:#fff1d9;color:#774918}a{color:#157568}summary{cursor:pointer;padding:9px 0;font-weight:600}details+details{border-top:1px solid #e3e8e6}
+* { box-sizing: border-box }
+:root { --ink:#183b37; --accent:#106855; --line:#d3e1dc; --muted:#496761 }
+body { margin:0; color:var(--ink); background:#f4f6f2; font:16px/1.55 system-ui,sans-serif }
+main { max-width:1030px; margin:auto; padding:32px clamp(16px,4vw,44px) 48px }
+nav,header,.row,.readout { display:flex; align-items:center; justify-content:space-between; gap:16px }
+nav { padding-bottom:25px; border-bottom:1px solid var(--line); flex-wrap:wrap }
+nav b { display:flex; align-items:center; gap:11px; font-size:17px }
+nav span { display:flex; gap:18px; font-size:14px }
+a { color:var(--accent); text-underline-offset:4px }
+header { padding:34px 0 26px; align-items:flex-end; flex-wrap:wrap }
+h1,h2,p { margin:0 }
+h1 { font-size:clamp(31px,5vw,52px); line-height:1.09; letter-spacing:-.047em; margin:10px 0 14px }
+p { color:var(--muted); max-width:72ch }
+small,code,.repo,.rev { font-family:ui-monospace,monospace }
+small { font-size:12px; font-weight:700; letter-spacing:.1em; text-transform:uppercase; color:var(--accent) }
+section { background:white; border:1px solid var(--line); border-radius:16px; overflow:hidden }
+.steps { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; background:#e4ede8; padding:8px }
+button { border:0; border-radius:9px; padding:12px 5px; font:600 15px/1.4 system-ui,sans-serif; background:transparent; color:var(--muted); cursor:pointer }
+button:hover { background:#fff }
+button[aria-pressed=true] { color:white; background:var(--accent) }
+button:focus-visible { outline:3px solid #c68135; outline-offset:1px }
+.diagram { padding:12px clamp(14px,3vw,30px) 24px }
+.row { display:grid; grid-template-columns:1fr 1fr 1fr 1fr; gap:8px; padding:15px 0; border-bottom:1px solid var(--line) }
+.row:last-child { border:none; padding-bottom:0 }
+.row>*:last-child { text-align:right }
+.repo { font-weight:700 }
+.rev { display:inline-flex; align-items:center; gap:8px }
+.rev::before { content:""; height:10px; width:10px; border-radius:50%; background:white; border:2px solid #75958e }
+.rev.new::before { background:#199678; border-color:#199678 }
+.status { color:var(--muted); font-size:14px }
+.readout { align-items:start; padding:24px clamp(14px,3vw,30px); background:#133e38; color:white }
+.readout p { color:#e2f3ed; max-width:62ch; font-size:15px; margin-top:5px }
+.readout code { color:#b5f5dd; border:1px solid #54827a; border-radius:6px; padding:4px 9px; white-space:nowrap; font-size:14px }
+h2 { font-size:21px; line-height:1.3; letter-spacing:-.025em }
+aside { padding:20px 0 30px; font-size:15px }
+details { border-top:1px solid #c7d9d3; padding:15px 0 }
+details p { padding:10px 0 2px }
+summary { cursor:pointer; font-weight:600 }
+@media(max-width:610px) {
+  main { padding-top:20px }
+  .row { font-size:14px; grid-template-columns:1.1fr 1fr .9fr 1.2fr; gap:3px }
+  .steps { grid-template-columns:repeat(2,1fr) }
+  .status,small { font-size:11px; letter-spacing:.02em }
+  .rev { gap:4px }
+  .rev::before { width:7px; height:7px }
+  .readout { flex-direction:column-reverse; gap:9px }
+}
 </style>
-<header><small>VIRTUAL MONOREPO · 03 / LOCAL GIT</small><h1>从两棵工作树到一份交付</h1><p>发起 PR 时选定交付仓库。其余目标仓只提供组合验证所需的已提交版本。原生 Orca 继续管理任务与通信。</p></header>
-<section><strong>01 / STRUCTURE</strong><h2>三个入口，共用同一套 Git 操作</h2>
-<div class="grid">
-<div><code>bin/vmono.mjs · lib/cli.mjs</code><h3>命令行</h3>指定源和目标，支持平级工作树。通过编号选择合入顺序。</div>
-<div><code>src/panel.tsx · worker.ts</code><h3>工作区、工作树与 PR</h3>检查焦点工作树的挂载，列出 Git 公共仓下的工作树，按焦点审阅收发记录。</div>
-<div><code>src/hooks.ts</code><h3>Orca 适配</h3>启动终端 Agent 时设置工作区路径和 PATH，收到工作区移除通知后尝试回收。</div>
-</div></section>
-<section><strong>02 / SEQUENCE</strong><h2>目标端如何合入 #12</h2><div class="scroll">
-<svg viewBox="0 0 880 490" role="img" aria-label="先创建快照，随后准备候选并验证，全部通过后逐仓推进并记录，失败时回滚">
-<defs><marker id="arr" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto"><polygon points="0,0 6,3 0,6" fill="#187760"/></marker></defs>
-<g class="dots"><line x1="85" y1="50" x2="85" y2="480"/><line x1="320" y1="50" x2="320" y2="480"/><line x1="554" y1="50" x2="554" y2="480"/><line x1="795" y1="50" x2="795" y2="480"/></g>
-<rect x="5" y="8" width="160" height="42"/><rect x="240" y="8" width="160" height="42"/><rect x="474" y="8" width="160" height="42"/><rect x="715" y="8" width="160" height="42"/>
-<text x="85" y="35">源工作树</text><text x="320" y="35">vmono / SQLite</text><text x="554" y="35">临时候选</text><text x="795" y="35">目标工作树</text>
-<text x="202" y="83">固定选中仓的 HEAD</text><path d="M85 94H320"/>
-<text x="557" y="125">核对 common-dir、分支与共同祖先</text><path d="M320 136H795"/>
-<text x="557" y="167">查看冻结差异，指定合入 #12</text><path d="M795 178H320"/>
-<text x="437" y="210">锁两端，逐仓变基</text><path d="M320 221H554"/>
-<text x="437" y="252">返回组合验证结果</text><path d="M554 263H320"/>
-<rect x="10" y="282" width="862" height="40"/><text x="440" y="307">预演到此结束 · 实际合入先持久化全部候选 SHA</text>
-<text x="557" y="352">每仓写入 applying，再以 ff-only 推进</text><path d="M320 363H795"/>
-<text x="557" y="394">核对每仓结果，保存 before / after</text><path d="M795 405H320"/>
-<rect x="10" y="427" width="862" height="45" style="fill:#fff1d9"/><text x="440" y="455">推进失败时逆序撤销 · 进程中断时按检查点和真实 HEAD 判定是否已推进</text>
-</svg></div>
-<aside>独立 Git 仓会有短暂的部分可见窗口。下游只消费 merged 记录中的 SHA。发现额外编辑或未知 HEAD 时先保留现场。</aside></section>
-<section><strong>03 / DATA</strong><h2>数据放在哪里</h2>
-<details open><summary>公共仓与共享子仓</summary><p><code>.vmono/{config,repos}.json</code> 记录共享策略与地址。<code>sources.mjs</code> 在主工作树的忽略目录为每个子仓保留一份普通 clone，<code>mounts.mjs</code> 在工作分支创建隔离挂载。</p></details>
-<details open><summary>建树后按需挂载</summary><p>Orca 负责创建工作树和展示父子关系。<code>vmono mount api web</code> 按子仓配置分别选基准。<code>--base</code> 指定分支或提交，<code>--from</code> 继承同一公共仓另一棵树中已挂载子仓的 HEAD。关联工作树中的子仓使用独立工作分支。<code>setup</code> 只补齐自动挂载项。</p></details>
-<details open><summary>PR、检查点与结果</summary><p><code>pr create --target DIR --repo api --repo web</code> 只交付 api 和 web。要包含公共仓，另加 <code>--repo .</code>。<code>pr.mjs</code> 保存选定范围、提交快照和打回关系。<code>transaction.mjs</code> 管理锁与状态转换，<code>integrate.mjs</code> 操作候选和分支。<code>db.mjs</code> 将挂载、PR 和检查点存入 Orca 的 <code>plugins-data/virtual-monorepo/vmono.db</code>。环境变量 <code>VMONO_HOME</code> 可指定数据目录。</p></details></section>
-<a href="../README.md">命令与恢复指南 ↗</a></html>
+</head>
+<body>
+<main>
+<nav aria-label="Documentation">
+  <b><svg width="30" height="30" viewBox="0 0 30 30" fill="none" aria-hidden="true">
+    <rect width="30" height="30" rx="8" fill="#106855"/>
+    <path d="M8 7v16m0-8h8q6 0 6-6" stroke="white" stroke-width="2"/>
+    <g fill="#b5f5dd"><circle cx="8" cy="7" r="3"/><circle cx="8" cy="23" r="3"/><circle cx="22" cy="8" r="3"/></g>
+  </svg>Virtual Monorepo</b>
+  <span><a href="../README.md">Overview</a><a href="guide.md">User guide</a><a href="architecture.md">Design</a></span>
+</nav>
+<header><div>
+  <small>Local PR #12 · Example</small>
+  <h1>One review, two branch updates</h1>
+  <p>A developer submits the API and schema together. The web client still has a draft. Choose a step to see what changes on the target during an interrupted merge.</p>
+</div></header>
+<section aria-label="Simulated merge">
+  <div class="steps" role="group" aria-label="Merge stage">
+    <button aria-pressed="true">1. Preview</button>
+    <button aria-pressed="false">2. Interrupt</button>
+    <button aria-pressed="false">3. Resume</button>
+    <button aria-pressed="false">4. Finish</button>
+  </div>
+  <div role="table" aria-label="Example target revisions" class="diagram">
+    <div class="row" role="row">
+      <small role="columnheader">Repo</small><small role="columnheader">Candidate</small>
+      <small role="columnheader">Target</small><small role="columnheader">Action</small>
+    </div>
+    <div class="row" role="row">
+      <span class="repo" role="cell">api</span><span class="rev new" role="cell">A1</span>
+      <span class="rev" id="api" role="cell">A0</span><span role="cell" class="status" id="apiAction">Proposed</span>
+    </div>
+    <div class="row" role="row">
+      <span class="repo" role="cell">schema</span><span class="rev new" role="cell">S1</span>
+      <span class="rev" id="schema" role="cell">S0</span><span role="cell" class="status" id="schemaAction">Proposed</span>
+    </div>
+    <div class="row" role="row">
+      <span class="repo" role="cell">web</span><span class="rev" role="cell">W0</span>
+      <span class="rev" role="cell">W0</span><span class="status" role="cell">Verify only</span>
+    </div>
+  </div>
+  <div class="readout" aria-live="polite" aria-atomic="true">
+    <div><h2 id="title">Test the combination</h2>
+    <p id="reason">Preview checks A1 and S1 with the target’s committed W0. Both target branches stay at their original commits. A real merge repeats the checks.</p></div>
+    <code id="phase">open</code>
+  </div>
+</section>
+<aside><b>When is the result safe to use?</b> Wait for <code>merged</code>, then read <code>results[].after</code>. Separate repositories can show different stages of the same merge.</aside>
+<details>
+  <summary>Why is the web draft missing from the check?</summary>
+  <p>The author selected <code>--repo api --repo schema</code>. With a target verification command, other valid target mounts supply committed inputs. The source web draft stays in its original worktree.</p>
+</details>
+<details>
+  <summary>What if the reviewer chooses Abort instead?</summary>
+  <p>After step 2, abort checks whether it can safely return A1 to A0. S0 stays put. A successful rollback reopens the PR. Once rollback starts, only abort can continue it.</p>
+</details>
+<details>
+  <summary>What if someone changed the target?</summary>
+  <p>Preserve the checkout and inspect <code>vmono recovery status</code>. An unknown HEAD or local edit can prevent safe recovery. Compare both worktrees with the saved plan before taking further action.</p>
+</details>
+</main>
+<script>
+const stages = [
+  ['open', 'Test the combination', document.getElementById('reason').textContent],
+  ['applying', 'The process stops after the API moves',
+    'The target now contains A1 and S0. The checkpoint still holds both intended commits. Inspect recovery status before continuing or aborting.'],
+  ['applying', 'Resume from the saved plan',
+    'Recovery recognizes A1 and advances the schema from S0 to S1. Both branches now match the plan. The checkpoint remains until candidate cleanup finishes.'],
+  ['merged', 'Read the recorded commits',
+    'The temporary worktrees are gone. One SQLite transaction records A0 → A1 and S0 → S1 and clears the checkpoint. W0 was never advanced.']
+]
+const buttons = document.querySelectorAll('.steps button')
+buttons.forEach((button, step) => button.addEventListener('click', () => {
+  buttons.forEach(item => item.setAttribute('aria-pressed', String(item === button)))
+  for (const [name, prefix, moved] of [['api', 'A', step >= 1], ['schema', 'S', step >= 2]]) {
+    const target = document.getElementById(name)
+    target.textContent = prefix + Number(moved)
+    target.classList.toggle('new', moved)
+    document.getElementById(name + 'Action').textContent = moved ? 'Advanced' : step ? 'Pending' : 'Proposed'
+  }
+  const [phase, title, reason] = stages[step]
+  document.getElementById('phase').textContent = phase
+  document.getElementById('title').textContent = title
+  document.getElementById('reason').textContent = reason
+}))
+</script>
+</body>
+</html>

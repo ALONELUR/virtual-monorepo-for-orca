@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "virtual-monorepo",
   "name": "Virtual Monorepo",
-  "version": "3.0.0",
+  "version": "0.3.0",
   "description": "Mount local Git worktrees, review cross-repository diffs and recover interrupted merges.",
   "engines": {
     "orca": ">=1.4.248"
@@ -35,13 +35,13 @@
       {
         "key": "autoInstallSkill",
         "type": "boolean",
-        "title": "Auto-install vmono CLI / 自动安装 vmono 命令行工具",
+        "title": "Auto-install vmono CLI",
         "default": false
       },
       {
         "key": "language",
         "type": "string",
-        "title": "Language / \u8bed\u8a00 (en \u00b7 English, zh \u00b7 \u7b80\u4f53\u4e2d\u6587)",
+        "title": "Language (en for English, zh for Simplified Chinese)",
         "enum": [
           "en",
           "zh"
