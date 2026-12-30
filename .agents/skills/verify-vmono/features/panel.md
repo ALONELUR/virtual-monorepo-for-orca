@@ -11,7 +11,7 @@ Run `node .agents/skills/verify-vmono/scripts/verify.mjs panel`. Check `panel.js
 | Scenario | Expected view |
 | --- | --- |
 | `fresh` | Prompt to select a workspace |
-| `catalog` | Repository catalog and search |
+| `catalog` | Repository catalog, search and separate uninstall buttons for the CLI and global Skill |
 | `populated` | Incoming PR in Chinese |
 | `worktrees` and `worktrees-en` | Branches, paths and mount counts in each language |
 | `worktrees-empty` | Empty worktree list |

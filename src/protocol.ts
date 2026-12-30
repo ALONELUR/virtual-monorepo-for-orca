@@ -24,6 +24,10 @@ export type Installation = {
   code?: string;
 };
 export type UserInstall = { skill: Installation; cli: Installation };
+export type UserInstallKind = keyof UserInstall;
+export type UserUninstall = {
+  [K in UserInstallKind]: Omit<Installation, 'status'> & { status: Installation['status'] | 'removed' };
+};
 export type RepoEntry = {
   localMount?: boolean;
   base?: string;
@@ -64,6 +68,7 @@ export type WorkspaceState = {
 };
 
 export type PR = {
+  reviewInstructions?: string;
   id: number;
   source: string;
   target: string;
@@ -74,8 +79,10 @@ export type PR = {
   previousPr?: number | null;
   rejection?: { reason: string; repo?: string; files?: string[] } | null;
   results?: { name: string; before: string; after: string }[] | null;
-  slices: { name: string; branch: string; base: string; head: string }[];
+  slices: { name: string; branch: string; parentBranch?: string; base: string; head: string }[];
 };
+export type ReviewCopy = { root: string; id: number; language: Language };
+export type CopyResult = { copied: true } | { copied: false; text: string };
 export type Intent = {
   root: string;
   action: 'diff' | 'create' | 'preview' | 'merge' | 'close' | 'reject' | 'resume' | 'abort';
@@ -95,6 +102,7 @@ export type WorktreeEntry = {
   mountedCount: number;
 };
 export type View = {
+  reviewInstructions?: string;
   installs?: UserInstall & { repo?: Installation; auto: boolean };
   language: Language;
   updated: number;
@@ -111,8 +119,11 @@ declare module 'orca' {
   interface PluginRequests {
     'vmono.snapshot': { output: View };
     'vmono.pr': { input: Intent; output: Review };
+    'vmono.review.copy': { input: ReviewCopy; output: CopyResult };
+    'vmono.review.save': { input: { root: string; instructions: string }; output: View };
     'vmono.workspace.init': { input: { root: string }; output: View };
     'vmono.skill.install': { input: { root: string; scope: 'global' | 'repo' }; output: View };
+    'vmono.installation.remove': { input: { kind: UserInstallKind }; output: View };
     'vmono.mount': { input: { root: string; change: MountChange }; output: View };
     'vmono.repo.edit': { input: { root: string; change: RepoEdit }; output: View };
   }

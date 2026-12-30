@@ -31,6 +31,8 @@ export PATH="$HOME/.local/bin:$PATH"
 vmono --help
 ```
 
+Use **Workspace** to uninstall the CLI or global skill separately. To [remove both user links](docs/guide.md#remove-user-links) from a source checkout, run `node bin/vmono.mjs uninstall-cli` before deleting it.
+
 **[Try a complete local PR](docs/guide.md#try-a-local-pr)** with two disposable repositories. The example needs no network, accounts or existing project.
 
 ## Work in Orca
@@ -39,6 +41,8 @@ vmono --help
 2. On these branches, **Workspace** has no **Mount** button. In the target root, run `vmono mount api schema web` for the example above. Use only the names of missing mounts. Check `vmono status --json`.
 3. Find the development tree in **Worktree** and switch to it. On a branch other than `main` or `master`, use **Workspace → Other → Mount**. Each child repository you submit needs a mount on both sides. Commit your changes in each repository.
 4. In **Pull requests**, choose **Create PR**, a target and the repositories to submit. In the target tree, open **Incoming** and review **Diff** → **Preview** → **Merge** → **Confirm**.
+
+For Coordinator reviews, save any merge restrictions once under **Workspace → Review instructions** in the receiving worktree. The Coordinator can read them with `vmono pr show ID --json`. **Agent review → Copy** includes them in the PR prompt. These instructions guide review. Git and VMono do not enforce them.
 
 Only selected repositories advance. Each has its own Git history, so a reader can see a partial update during a merge. Wait for `merged` and use the recorded result SHAs. If a merge stops, [inspect the checkpoint](docs/guide.md#recover-an-interrupted-merge) before changing any branches.
 

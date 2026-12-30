@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const bin = join(root, 'bin/vmono.mjs');
-const features = ['catalog', 'mounts', 'pr', 'recovery', 'panel'];
+const features = ['install', 'catalog', 'mounts', 'pr', 'recovery', 'panel'];
 const [mode, ...extra] = process.argv.slice(2);
 if (extra.length || !['doctor', 'all', ...features].includes(mode)) {
   console.error('Usage: verify.mjs doctor|all|' + features.join('|'));
@@ -39,7 +39,7 @@ function doctor() {
   assert.ok(major > 22 || (major === 22 && minor >= 13), 'Need Node.js >= 22.13');
   const check = (...args) => execute(base, () => {}, root, args);
   const help = check(process.execPath, bin, '--help');
-  for (const flag of ['--repo NAME', '--from WORKTREE', 'recovery status|resume|abort'])
+  for (const flag of ['uninstall-cli', '--repo NAME', '--from WORKTREE', 'recovery status|resume|abort'])
     assert.ok(help.includes(flag), 'Unexpected checkout CLI, missing ' + flag);
   // A commit alone cannot identify an uncommitted implementation.
   const hash = createHash('sha256');

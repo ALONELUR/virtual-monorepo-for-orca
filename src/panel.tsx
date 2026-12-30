@@ -25,6 +25,7 @@ import {
   Tab,
   Tabs,
   Text,
+  Textarea,
   type OrcaNode,
   type PanelContext,
 } from 'orca';
@@ -32,6 +33,7 @@ import {
 import type {
   View,
   Review,
+  CopyResult,
   Intent,
   RepoEdit,
   MountChange,
@@ -80,9 +82,86 @@ const summary = atom('');
 const target = atom('');
 const prRepos = atom<string[]>([]);
 const pending = atom<Intent | null>(null);
+const reviewDraft = atom<string | null>(null);
+const copyResult = atom<CopyResult | null>(null);
+let copyRevision = 0;
+
+function reviewSettings(t: Translate, root: string, saved: string) {
+  const value = read(reviewDraft) ?? saved;
+  const instructions = value.trim() ? value : '';
+  return (
+    <Collapsible title={t('Review instructions')} defaultOpen={false}>
+      <Text muted size="xs">
+        {t('Local to this worktree. The Coordinator reads these instructions when reviewing incoming PRs.')}
+      </Text>
+      <Textarea
+        label={t('Review instructions')}
+        labelHidden
+        placeholder={t('Example: Do not merge if tests fail or an API change breaks compatibility.')}
+        rows={4}
+        value={value}
+        disabled={read(busy)}
+        onChange={(value) => set(reviewDraft, value)}
+      />
+      <Button
+        disabled={read(busy) || instructions === saved}
+        onPress={() => perform(() => plugin.request('vmono.review.save', { root, instructions }), 'review')}
+      >
+        {t('Save')}
+      </Button>
+    </Collapsible>
+  );
+}
+
+async function copyPrompt(root: string, id: number, language: Language) {
+  if (read(busy)) return;
+  const ticket = ++copyRevision;
+  set(busy, true);
+  set(actionError, null);
+  set(copyResult, null);
+  try {
+    const result = await plugin.request('vmono.review.copy', { root, id, language });
+    if (ticket === copyRevision) set(copyResult, result);
+  } catch (e) {
+    if (ticket === copyRevision) set(actionError, e instanceof Error ? e.message : String(e));
+  } finally {
+    set(busy, false);
+  }
+}
+
+function agentReview(t: Translate, root: string, id: number) {
+  const result = read(copyResult);
+  return (
+    <Stack gap="xs">
+      <Row wrap align="center">
+        <Text weight="medium">{t('Agent review')}</Text>
+        <Button
+          icon="copy"
+          variant="outline"
+          size="sm"
+          tooltip={t('Copy PR details and the saved review instructions')}
+          disabled={read(busy)}
+          onPress={() => copyPrompt(root, id, t.language)}
+        >
+          {t('Copy')}
+        </Button>
+        {result?.copied && <Text tone="success">{t('Copied to clipboard.')}</Text>}
+      </Row>
+      {result && !result.copied && (
+        <>
+          <Text tone="warning">{t('Clipboard unavailable. Copy the text below manually.')}</Text>
+          <Textarea label={t('Review prompt')} rows={8} value={result.text} />
+        </>
+      )}
+    </Stack>
+  );
+}
+
 let generation = 0;
 let snapshotRevision = 0;
 function clearReview() {
+  ++copyRevision;
+  set(copyResult, null);
   set(report, null);
   set(reason, '');
   set(pending, null);
@@ -274,6 +353,7 @@ function pullRequests(t: Translate, view: View) {
             </Row>
             {focus.state === 'open' && focus.target === root && (
               <>
+                {agentReview(t, root, focus.id)}
                 <Input
                   label={t('Reason for rejection')}
                   value={read(reason)}
@@ -356,6 +436,11 @@ function accept(view: View) {
   const changed =
     prior?.path !== ws?.path || prior?.branch !== ws?.branch || prior?.isVmonoWorkspace !== ws?.isVmonoWorkspace;
   set(state, view);
+  if (changed || read(reviewDraft) === view.reviewInstructions) set(reviewDraft, null);
+  if (previous?.reviewInstructions !== view.reviewInstructions) {
+    ++copyRevision;
+    set(copyResult, null);
+  }
   const lostSelection = read(prRepos).some(
     (name) => name !== '.' && !ws?.repos.some((r) => r.name === name && r.mounted && r.reason !== 'drift')
   );
@@ -402,7 +487,7 @@ async function chooseLanguage(language: Language) {
   }
 }
 
-async function perform(request: () => Promise<View>, change?: RepoEdit) {
+async function perform(request: () => Promise<View>, change?: RepoEdit | 'review') {
   if (read(busy)) return;
   const ticket = generation;
   set(busy, true);
@@ -411,6 +496,10 @@ async function perform(request: () => Promise<View>, change?: RepoEdit) {
     const view = await request();
     if (ticket !== generation) return;
     accept(view);
+    if (change === 'review') {
+      set(reviewDraft, null);
+      return;
+    }
     set(expanded, null);
     set(draft, null);
     if (change?.action === 'add' || change?.action === 'edit') {
@@ -441,6 +530,30 @@ function update(root: string, change?: RepoEdit) {
 
 function mountAction(root: string, change: MountChange) {
   return perform(() => plugin.request('vmono.mount', { root, change }));
+}
+
+function uninstallControls(t: Translate, info: View['installs']) {
+  if (!info) return null;
+  const entries = (['cli', 'skill'] as const).filter((kind) =>
+    ['installed', 'outdated'].includes(info[kind].status)
+  );
+  if (!entries.length) return null;
+  return (
+    <Row gap="xs" wrap>
+      {entries.map((kind) => (
+        <Button
+          key={kind}
+          variant="outline"
+          size="xs"
+          tooltip={info[kind].path}
+          disabled={read(busy) || !!read(draft)}
+          onPress={() => perform(() => plugin.request('vmono.installation.remove', { kind }))}
+        >
+          {t(kind === 'cli' ? 'Uninstall vmono CLI' : 'Uninstall Global Skill')}
+        </Button>
+      ))}
+    </Row>
+  );
 }
 
 function installations(t: Translate, view: View) {
@@ -913,7 +1026,12 @@ function repositories(t: Translate, ws: WorkspaceState) {
 
 function workspace(t: Translate, view?: View | null) {
   const ws = view?.workspace;
-  if (!ws) return <Text muted>{t('Select a local Git workspace.')}</Text>;
+  if (!ws) return (
+    <Stack gap="sm">
+      <Text muted>{t('Select a local Git workspace.')}</Text>
+      {uninstallControls(t, view?.installs)}
+    </Stack>
+  );
   const branch = ws.branch === 'detached' ? t('detached') : ws.branch;
   return (
     <Stack gap="sm">
@@ -976,7 +1094,9 @@ function workspace(t: Translate, view?: View | null) {
           </>
         )}
       </Box>
+      {ws.isVmonoWorkspace && reviewSettings(t, ws.path, view.reviewInstructions ?? '')}
       {ws.isVmonoWorkspace && installations(t, view)}
+      {uninstallControls(t, view.installs)}
       {ws.isVmonoWorkspace && <Separator />}
       {ws.isVmonoWorkspace && repositories(t, ws)}
     </Stack>

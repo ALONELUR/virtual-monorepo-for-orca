@@ -346,6 +346,8 @@ test('enabling a regular workspace offers exactly one Skill location and hides c
       await view.press({ text: scope === 'global' ? 'Install globally' : 'Install in repository' });
       assert.deepEqual(calls, [scope]);
       assert.ok(!view.find({ text: /Install|installed|missing/ }));
+      assert.ok(view.find({ text: 'Uninstall vmono CLI' }));
+      assert.equal(!!view.find({ text: 'Uninstall Global Skill' }), scope === 'global');
       assert.deepEqual(view.warnings, []);
       assert.deepEqual(view.errors, []);
     } finally {
@@ -657,6 +659,138 @@ test('Worktree keeps the tab on focus changes, discards an older refresh and sti
     assert.equal(requests, 3);
     assert.ok(view.find({ type: 'Callout', text: 'Git worktree list failed' }));
     assert.ok(!view.find({ text: 'No worktrees found.' }));
+    assert.deepEqual(view.errors, []);
+    assert.deepEqual(view.warnings, []);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('global installations have separate uninstall controls without a workspace', async () => {
+  let data: View = {
+    ...example(),
+    workspace: null,
+    installs: {
+      auto: true,
+      cli: { status: 'installed', path: '/tmp/cli' },
+      skill: { status: 'outdated', path: '/tmp/skill' },
+    },
+  };
+  const removals: unknown[] = [];
+  const host = mockHost({
+    requests: {
+      'vmono.snapshot': () => data,
+      'vmono.installation.remove': (input: { kind: 'cli' | 'skill' }) => {
+        removals.push(input);
+        const { kind } = input;
+        data = {
+          ...data,
+          installs: { ...data.installs!, [kind]: { ...data.installs![kind], status: 'missing' } },
+        };
+        return data;
+      },
+    },
+  });
+  const view = await mount(panel, { host });
+  try {
+    assert.ok(view.find({ text: 'Uninstall vmono CLI' }));
+    assert.ok(view.find({ text: 'Uninstall Global Skill' }));
+    await view.press({ text: 'Uninstall vmono CLI' });
+    assert.ok(!view.find({ text: 'Uninstall vmono CLI' }));
+    await view.post('vmono.changed', { ...data, language: 'zh' });
+    await view.press({ text: '卸载全局 Skill' });
+    assert.ok(!view.find({ text: '卸载全局 Skill' }));
+    assert.deepEqual(removals, [{ kind: 'cli' }, { kind: 'skill' }]);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('Review instructions are saved once per workspace and stay out of the PR form', async () => {
+  const data = example();
+  const root = data.workspace!.path;
+  const instructions = 'Check 79.00 元\nDo not merge when tests fail';
+  const saves: unknown[] = [];
+  const host = mockHost({
+    requests: {
+      'vmono.snapshot': () => data,
+      'vmono.review.save': (input) => {
+        saves.push(input);
+        return { ...data, reviewInstructions: input.instructions };
+      },
+    },
+  });
+  const view = await mount(panel, { host });
+  try {
+    await view.select({ label: 'Virtual Monorepo' }, 'Workspace');
+    await view.toggle({ type: 'Collapsible' });
+    const field = { label: 'Review instructions' };
+    await view.type(field, instructions);
+    await view.post('vmono.changed', { ...data });
+    assert.equal(view.find(field)?.props.value, instructions);
+    await view.press({ text: 'Save' });
+    assert.deepEqual(saves, [{ root, instructions }]);
+    assert.equal(view.find(field)?.props.value, instructions);
+    assert.equal(view.find({ text: 'Save' })?.props.disabled, true);
+    await view.type(field, '', { replace: true });
+    await view.press({ text: 'Save' });
+    assert.deepEqual(saves[1], { root, instructions: '' });
+    await view.type(field, 'unsaved');
+    await view.post('vmono.changed', {
+      ...data, language: 'zh', workspace: { ...data.workspace!, path: '/tmp/other' }, reviewInstructions: '仅审查',
+    });
+    if (!view.find({ label: '审阅指令' })) await view.toggle({ type: 'Collapsible' });
+    assert.equal(view.find({ label: '审阅指令' })?.props.value, '仅审查');
+    assert.deepEqual(view.errors, []);
+    assert.deepEqual(view.warnings, []);
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('Agent review copies only on demand alongside the existing incoming PR actions', async () => {
+  const data = example();
+  const root = data.workspace!.path;
+  data.prs = [18, 19].map((id) => ({
+    id, source: '/tmp/topic-' + id, target: root, summary: 'Review me',
+    state: 'open', created: 1, slices: [{ name: 'api', branch: 'dev', base: 'abc', head: 'def' }],
+  }));
+  const requests: unknown[] = [];
+  const host = mockHost({
+    requests: {
+      'vmono.snapshot': () => data,
+      'vmono.review.copy': (input) => {
+        requests.push(input);
+        return requests.length === 1 ? { copied: true } : { copied: false, text: 'Copy this draft' };
+      },
+    },
+  });
+  const view = await mount(panel, { host });
+  try {
+    await view.select({ label: 'Virtual Monorepo' }, 'Pull requests');
+    await view.press({ text: 'PR #18' });
+    for (const text of ['Diff', 'Preview', 'Merge', 'Reject']) assert.ok(view.find({ text }));
+    assert.ok(!view.find({ text: 'Manual' }));
+    assert.ok(!view.find({ label: 'Review instructions' }));
+    assert.deepEqual(requests, []);
+    await view.press({ text: 'Copy' });
+    assert.deepEqual(requests, [{ root, id: 18, language: 'en' }]);
+    assert.ok(view.find({ text: /Copied/ }));
+    await view.press({ text: 'Copy' });
+    assert.ok(JSON.stringify(view.tree()).includes('Copy this draft'));
+    await view.press({ text: 'Back to list' });
+    await view.post('vmono.changed', { ...data, language: 'zh' });
+    await view.press({ text: 'PR #19' });
+    assert.ok(!view.find({ label: '审阅指令' }));
+    assert.ok(!JSON.stringify(view.tree()).includes('Copy this draft'));
+    await view.press({ text: '复制' });
+    assert.deepEqual(requests[2], { root, id: 19, language: 'zh' });
+    await view.post('vmono.changed', { ...data, prs: data.prs.map(p => ({ ...p, state: 'merged' })) });
+    assert.ok(!view.find({ text: 'Copy' }));
+    await view.post('vmono.changed', { ...data, workspace: { ...data.workspace!, path: '/tmp/topic-18' } });
+    await view.select({ label: 'Virtual Monorepo' }, 'Pull requests');
+    await view.press({ text: 'PR #18' });
+    assert.ok(!view.find({ text: 'Copy' }));
     assert.deepEqual(view.errors, []);
     assert.deepEqual(view.warnings, []);
   } finally {

@@ -60,6 +60,11 @@ test('worker only installs the selected Skill after enabling the focused workspa
         });
         assert.equal(again.installs?.skill.status, scope === 'global' ? 'installed' : 'missing');
         assert.equal(again.installs?.repo?.status, scope === 'repo' ? 'installed' : 'missing');
+        const removed = await worker.request('vmono.installation.remove', { kind: 'skill' });
+        assert.equal(removed.installs?.skill.status, 'missing');
+        assert.equal(removed.installs?.repo?.status, scope === 'repo' ? 'installed' : 'missing');
+        assert.equal(removed.installs?.cli.status, 'installed');
+        assert.equal(removed.installs?.auto, true);
       } finally {
         await worker.deactivate();
       }
@@ -314,5 +319,61 @@ test('scopes launch and cleanup to the target local workspace', async () => {
   } finally {
     await worker.deactivate();
     fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test('uninstalling CLI disables auto-install and refresh leaves manually installed links alone', async () => {
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'vmono-uninstall-worker-')));
+  const original = process.env.HOME;
+  process.env.HOME = home;
+  assert.equal(os.homedir(), home);
+  const host = mockHost({ settings: { autoInstallSkill: false } });
+  host.respond('workspace.list', { workspaces: [], truncated: false });
+  host.respond('workspace.readContext', null);
+  const { userInstall } = await import('../lib/install.mjs');
+  const { cli, skill } = userInstall({ write: true });
+  const worker = await mountWorker({
+    ...plugin,
+    default(orca) {
+      plugin.default(orca);
+      orca.panels.handle('test.autoInstall', async (value) => {
+        await orca.settings.set('autoInstallSkill', value === true);
+        return null;
+      });
+    },
+  }, { host });
+  try {
+    assert.equal((await worker.request('vmono.snapshot')).installs?.cli.status, 'installed');
+    await worker.request('test.autoInstall', true);
+    assert.equal((await worker.request('vmono.snapshot')).installs?.auto, true);
+    await worker.request('test.autoInstall', false);
+    assert.equal((await worker.request('vmono.snapshot')).installs?.cli.status, 'missing');
+    assert.ok(fs.lstatSync(skill.path).isSymbolicLink());
+
+    await worker.request('test.autoInstall', true);
+    assert.equal((await worker.request('vmono.snapshot')).installs?.cli.status, 'installed');
+    const [removed] = await Promise.all([
+      worker.request('vmono.installation.remove', { kind: 'cli' }),
+      worker.request('vmono.snapshot'),
+    ]);
+    assert.equal(removed.installs?.cli.status, 'missing');
+    assert.equal(host.data().settings.autoInstallSkill, false);
+    assert.ok(!fs.lstatSync(cli.path, { throwIfNoEntry: false }));
+    assert.equal((await worker.request('vmono.snapshot')).installs?.cli.status, 'missing');
+    const updated = await worker.request('vmono.installation.remove', { kind: 'skill' });
+    assert.equal(updated.installs?.skill.status, 'missing');
+    assert.ok(!fs.lstatSync(skill.path, { throwIfNoEntry: false }));
+    fs.writeFileSync(cli.path, 'user command');
+    await rejects(worker.request('vmono.installation.remove', { kind: 'cli' }), /Could not uninstall/);
+    await worker.request('test.autoInstall', true);
+    assert.equal((await worker.request('vmono.snapshot')).installs?.cli.status, 'conflict');
+    await worker.request('test.autoInstall', false);
+    assert.equal((await worker.request('vmono.snapshot')).installs?.cli.status, 'conflict');
+    assert.equal(fs.readFileSync(cli.path, 'utf8'), 'user command');
+  } finally {
+    await worker.deactivate();
+    if (original === undefined) delete process.env.HOME;
+    else process.env.HOME = original;
+    fs.rmSync(home, { recursive: true, force: true });
   }
 });

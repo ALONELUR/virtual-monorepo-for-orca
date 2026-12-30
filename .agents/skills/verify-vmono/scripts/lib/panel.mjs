@@ -20,6 +20,7 @@ const scenarios = {
     search: 'Search repositories',
     text: [
       ['Heading', 'Repository catalog (76)'], ['Text', 'web-client'], ['Text', '1 / 10'],
+      ['Button', 'Uninstall vmono CLI'], ['Button', 'Uninstall Global Skill'],
       ['Button', 'Previous'], ['Button', 'Next'],
     ],
   },

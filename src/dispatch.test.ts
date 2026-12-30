@@ -74,6 +74,19 @@ test('terminal dispatch preserves the original prompt without binding an identit
       displayName: 'parent',
       terminals: [],
     });
+    const instructions = '禁止合入未通过测试的变更。\nCheck compatibility.';
+    const saveReview = (text: string, dir = parent) =>
+      active.request('vmono.review.save', { root: dir, instructions: text });
+    await assert.rejects(saveReview(instructions, root), /Focused repository changed/);
+    assert.equal((await saveReview(instructions)).reviewInstructions, instructions);
+    assert.equal(command(parent, 'pr', 'show', '1').reviewInstructions, instructions);
+    assert.equal(command(root, 'pr', 'show', '1').reviewInstructions, undefined);
+    assert.equal((await active.request('vmono.snapshot')).reviewInstructions, instructions);
+    await saveReview('Block breaking changes.');
+    assert.equal(command(parent, 'pr', 'show', '1').reviewInstructions, 'Block breaking changes.');
+    assert.equal(command(parent, 'pr', 'show', '1').state, 'open');
+    assert.equal((await saveReview('')).reviewInstructions, '');
+    assert.equal(command(parent, 'pr', 'show', '1').reviewInstructions, undefined);
     assert.ok((await request('diff')).files?.some((f) => f.patch.includes('+version')));
     assert.match((await request('preview')).message!, /preview/);
     assert.match((await request('merge')).message!, /merged/);

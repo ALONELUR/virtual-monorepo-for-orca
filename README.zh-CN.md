@@ -31,6 +31,8 @@ export PATH="$HOME/.local/bin:$PATH"
 vmono --help
 ```
 
+在**工作区**中可以分别卸载 CLI 和全局 Skill。如果从源码安装，请在删除源码目录前运行 `node bin/vmono.mjs uninstall-cli`，[移除两个用户级链接](docs/guide.md#remove-user-links)。
+
 **[试跑一份本地 PR](docs/guide.md#try-a-local-pr)**。示例会创建两个临时仓库，无需网络、账号或现有项目。
 
 ## 在 Orca 中操作
@@ -39,6 +41,8 @@ vmono --help
 2. 这两个分支的工作区显示仓库目录，没有**挂载**按钮。以开头的三个仓库为例，在目标根目录运行 `vmono mount api schema web`。只需列出尚未挂载的仓库。用 `vmono status --json` 核对结果。
 3. 在**工作树（Worktree）**中找到开发树并切换过去。在 `main` 和 `master` 以外的分支，选择**工作区 → 其他仓库 → 挂载**。要交付的子仓必须在两端都已挂载。分别在各仓提交改动。
 4. 在**合并请求（Pull requests）**中选择**创建合并请求**，指定目标树和要交付的仓库。切到目标树，在**待接收（Incoming）**中打开 PR，查看**差异**和**合入预演**，再点击**合入**并**确认**。
+
+在接收方的**工作区 → 审阅指令**中保存一次禁止合入的条件。Coordinator 在目标树执行 `vmono pr show ID --json` 即可读取。点击 **Agent 审查 → 复制** 也会带上这些指令。指令用于指导审查，Git 和 VMono 不会强制拦截合入。
 
 只有选中的仓库会前进。多个 Git 仓按顺序更新，中途可能短暂出现新旧版本并存。请等 PR 进入 `merged` 后再使用结果中的 SHA。若合入中断，先[检查恢复记录](docs/guide.md#recover-an-interrupted-merge)，再决定如何处理分支。
 

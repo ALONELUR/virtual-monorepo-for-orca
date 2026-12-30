@@ -2,7 +2,7 @@
 
 [Home](../README.md) · [Architecture](architecture.md) · [Agent workflow](../skills/vmono/SKILL.md)
 
-[Local example](#try-a-local-pr) · [Project setup](#configure-a-project) · [Mounts](#choose-a-starting-point) · [Review](#review-a-local-pr) · [Verification](#verify-the-combination) · [Recovery](#recover-an-interrupted-merge) · [Cleanup](#clean-up)
+[Local example](#try-a-local-pr) · [Project setup](#configure-a-project) · [Mounts](#choose-a-starting-point) · [Review](#review-a-local-pr) · [Verification](#verify-the-combination) · [Recovery](#recover-an-interrupted-merge) · [Cleanup](#clean-up) · [Uninstall](#remove-user-links)
 
 ## Try a local PR
 
@@ -127,6 +127,10 @@ vmono --workspace "$DST" pr list
 
 **For agent workflows**, `pr create --source DIR` can specify a different source explicitly. Add `--dispatch ID` to record the originating task. Optional `--run ID` and `--task-id ID` require `--dispatch` and provide context for reviewers. A local PR also works without any Orca task identifiers.
 
+**For the Coordinator**, open **Workspace → Review instructions** in the receiving worktree and save the conditions that should block a merge. For example, “If an API change breaks compatibility, leave the PR open and report the affected clients.” Clearing the field and saving removes the instructions. VMono stores them locally by worktree path, outside Git.
+
+Read `reviewInstructions` with `vmono --workspace "$DST" pr show 12 --json` at review time and again before merging. The field is absent on the source side or when unset. Updates apply to existing PRs. **Agent review → Copy** on an open incoming PR copies the current instructions and PR details for pasting into a chat. Copying never starts an agent or runs verification. The instructions guide the reviewer and do not change merge permissions.
+
 **Before merging**, read the target's verification command. Use the actual PR number in place of `12`.
 
 ```sh
@@ -203,3 +207,23 @@ Use `vmono unmount api web` to release specific clean mounts. The local branches
 ### Moving from older workspaces
 
 Finish outstanding PRs and recover interrupted merges before changing versions. Assignment records and the legacy `access` field no longer control worktrees. Editing a catalog entry removes that field. Save any work on a detached HEAD, record its SHA and remount on a branch at that commit. Recreate legacy PRs with detached inputs after reviewing their snapshots.
+
+## Remove user links
+
+Remove the links before you delete the source checkout or uninstall the plugin in Orca. VMono needs the plugin manifest to verify ownership. Removing links leaves the plugin, repository Skill copies, worktrees and local PRs in place.
+
+**In Orca**, open **Workspace** and choose **Uninstall vmono CLI** or **Uninstall Global Skill**. You can also use these buttons with no workspace selected. Removing the CLI turns off **Auto-install vmono CLI**. Turning that setting off yourself removes only the CLI link. Starting Orca with it already off leaves a manually installed CLI alone.
+
+**From the source checkout**, preview both paths, then remove both links. The command works outside a Git workspace. If Orca manages the CLI, turn off auto-install first so the next activation won't recreate the link.
+
+```sh
+node bin/vmono.mjs uninstall-cli --check
+node bin/vmono.mjs uninstall-cli
+```
+
+| To remove only | Use | Default path |
+| --- | --- | --- |
+| CLI | `--cli-only` | `~/.local/bin/vmono` |
+| Global Skill | `--skill-only` | `~/.agents/skills/vmono` |
+
+If you installed to custom directories, pass the same `--bin-dir` and `--skills-dir` values. The output reports each path separately. A second removal reports `missing`. VMono leaves regular files, directories and links it cannot verify in place and reports `conflict`. For `error`, check the reported path and error code before retrying.

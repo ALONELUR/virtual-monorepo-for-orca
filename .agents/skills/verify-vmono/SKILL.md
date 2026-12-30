@@ -1,6 +1,6 @@
 ---
 name: verify-vmono
-description: Verify the current Virtual Monorepo checkout with real Git repositories, the source CLI and offline Orca panel scenarios. Covers setup, mounts, local PRs, previews and interrupted merges.
+description: Verify the current Virtual Monorepo checkout with real Git repositories, the source CLI and offline Orca panel scenarios. Covers installation, uninstall, setup, mounts, local PRs, previews and interrupted merges.
 ---
 
 # Verify Virtual Monorepo
@@ -16,9 +16,9 @@ node .agents/skills/verify-vmono/scripts/verify.mjs doctor
 node .agents/skills/verify-vmono/scripts/verify.mjs all
 ```
 
-`doctor` reads CLI help and checks for selection, mount and recovery commands. Check the reported root, entry point, Node, Git, HEAD and `sourceSHA256`. It creates no evidence directory and leaves the regular database alone. If it fails, check versions, checkout and the first failed command.
+`doctor` reads CLI help and checks for uninstall, selection, mount and recovery commands. Check the reported root, entry point, Node, Git, HEAD and `sourceSHA256`. It creates no evidence directory and leaves the regular database alone. If it fails, check versions, checkout and the first failed command.
 
-Replace `all` with `catalog`, `mounts`, `pr`, `recovery` or `panel` to reproduce one path. Run each command in the foreground. Separate terminals can run independent checks. `all` attempts every group in sequence and exits nonzero if any fail.
+Replace `all` with `install`, `catalog`, `mounts`, `pr`, `recovery` or `panel` to reproduce one path. Run each command in the foreground. Separate terminals can run independent checks. `all` attempts every group in sequence and exits nonzero if any fail.
 
 ## Keep verification isolated
 
